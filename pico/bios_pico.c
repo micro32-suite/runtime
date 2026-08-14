@@ -89,26 +89,17 @@ static void* bios_arena(size_t* bytes) {
 }
 
 /* ── 3. La tabla, estática: su dirección no cambia y se le puede prestar al
- *      pack sin que nadie tenga que mantenerla viva. ── */
-static const bpvm_bios_t s_bios = {
-    BPVM_BIOS_MAGIC, BPVM_BIOS_VERSION,
+ *      pack sin que nadie tenga que mantenerla viva.
+ *
+ * El relleno lo hace `BPVM_BIOS_TABLA` (en `bpvm_bios.h`, pegado a la struct):
+ * de las 29 ranuras sólo estas seis dependen de la placa. Antes estaban aquí las
+ * 29 escritas a mano, y al montar el P4 eso habría sido una SEGUNDA COPIA del
+ * orden — el error de #299/#315 otra vez, pero cruzando una frontera binaria. */
+static const bpvm_bios_t s_bios = BPVM_BIOS_TABLA(
     bios_log,
-    memcpy, memmove, memset, memcmp, memchr,
-    strlen, strcmp, strncmp, strchr, strrchr, strspn, strcspn,
     bios_malloc, bios_free, bios_realloc,
     bios_localtime,
-    /* V5/H2 — ficheros. Se apuntan a la implementación PORTABLE (bpvm_bios_fs.c,
-     * sobre la fachada bpvm_fs) en vez de escribirlas aquí: escribirlas por
-     * familia es exactamente como divergen las familias. */
-    bpvm_bios_fs_abrir, bpvm_bios_fs_cerrar,
-    bpvm_bios_fs_leer,  bpvm_bios_fs_escribir,
-    bpvm_bios_fs_truncar, bpvm_bios_fs_tamano, bpvm_bios_fs_sincronizar,
-    bpvm_bios_fs_borrar, bpvm_bios_fs_existe,
-    /* V5/H3 — la arena de la BD. */
-    bios_arena,
-    /* V5/H4 — el punto de encuentro. Portable: no hay nada que decidir aquí. */
-    bpvm_bios_publica, bpvm_bios_busca
-};
+    bios_arena);
 
 /* ── 4. EL ANCLA, pegada a la tabla ──
  *
