@@ -1,92 +1,92 @@
-# bpgenvm-c
+# Micro32 Suite · runtime
 
-Implementación C99 de la VM BasicPlus. Pensada para targets pequeños
-(MCU con FreeRTOS) y para entornos hosted (Linux/macOS/Windows como
-plataforma de desarrollo). La VM Java en `../toolchain/miVM/` es la
-implementación de referencia; **si las dos divergen, gana la spec en
-`../docs/`** (`MOD_FORMAT.md`, `OPCODES.md`, `HEAP_LAYOUT.md`,
-`BUILTINS.md`).
+The C side of [BasicPlus](https://github.com/micro32-suite/BasicPlus):
+**bpgenvm-c**, the C99 virtual machine, and the firmware around it for eleven
+boards — RP2350, ESP32 and STM32.
 
-## Estado
+> 🇪🇸 [Versión en español](README.es.md)
 
-- **F1 (en curso)** — loader + intérprete single-thread, sin heap. Subset
-  de opcodes: aritmética entera, comparaciones, locales/globales,
-  control flow, calls, print int. **Suficiente para programas BP
-  puramente computacionales sin strings ni clases.**
-- **F2** — heap + GC mark-sweep. Strings, arrays, alocador con type
-  tags. Cubre samples como movetest y print de strings literales.
-- **F3** — clases + INVOKE_VIRTUAL (paridad L2 v1, con fall-back al
-  parent L2 v3).
-- **F4** — threading + Mutex sobre FreeRTOS.
-- **F5** — try/catch + paridad funcional con la VM Java.
+This repository is part of **[Micro32 Suite](https://github.com/micro32-suite)**,
+together with [BasicPlus](https://github.com/micro32-suite/BasicPlus) — the
+standard library, the examples, the documentation and the tests — and
+[toolchain](https://github.com/micro32-suite/toolchain) — the compiler, the IDE
+and the Java VM. BasicPlus brings it in as a submodule, in `bpgenvm-c/`, and
+that is where it is built: the programs it runs and its tests use BasicPlus's
+standard library and packs.
 
-## Layout
+**To use BasicPlus you don't need to build anything:** the nine firmware
+images, ready to flash, come in the Windows download of the [latest
+release](https://github.com/micro32-suite/BasicPlus/releases/latest), and
+[Installing the firmware](https://github.com/micro32-suite/BasicPlus/blob/main/docs/en/INSTALAR_FIRMWARE.md)
+says what goes on each board.
 
-```
-bpgenvm-c/
-├── README.md        (este fichero)
-├── Makefile         (build con gcc)
-├── include/
-│   ├── bpvm.h            API pública
-│   ├── bpvm_internal.h   tipos/constantes compartidos entre TUs
-│   └── bpvm_opcodes.h    códigos de los opcodes (extraídos de docs/)
-├── src/
-│   ├── bpvm.c       init/destroy/run
-│   ├── loader.c     parser del .mod
-│   └── interp.c     while-switch del intérprete
-└── test/
-    └── main.c       CLI smoke
-```
+## What's inside
 
-## Cómo construir
+The same VM runs on the PC and on the boards. On the boards, the firmware
+around it runs on FreeRTOS: the file system (littlefs on the flash, FAT on the
+SD card), the wire protocol the IDE talks over the cable or the network, the
+packs, WiFi and Bluetooth on the ESP32s with PSRAM, and the screen's panel
+driver (LVGL itself comes in a pack).
 
-```
-make
-```
+| Folder | What it is |
+|---|---|
+| `src/`, `include/` | The VM: loader, interpreter, heap and GC, threads, builtins, file systems, packs, the wire protocol |
+| `test/` | The command-line VM for the PC (`main.c`) and the tests in C |
+| `pico/` | RP2350: Raspberry Pi Pico 2 and Adafruit Metro RP2350 (pico-sdk) |
+| `esp32/`, `esp32c3/`, `esp32c5/`, `esp32c6/`, `esp32p4/` | ESP32-S3, C3, C5, C6 and P4 (ESP-IDF) |
+| `stm32/` | STM32U5: Nucleo-U575ZI-Q and Discovery U5G9J-DK2 (STM32CubeIDE) |
+| `tools/` | The simulated micro (`bpvm_sim.c`), the wire clients and the measuring tools |
+| `third_party/` | littlefs and FatFs, in the tree; LVGL and SDL2, downloaded ([its README](third_party/README.md) says how) |
 
-Produce `build/bpgenvm-c` (o `.exe` en Windows). Sin dependencias salvo
-libc y un compilador C99 (gcc / clang).
+And a few more: `bpstr/` (the string library, with its own tests), `aot/` (the
+linker script of the native code), `samples/` (the C side's test programs),
+`scripts/` and `win/`.
 
-## Cómo ejecutar
+## Build (PC)
 
-```
-build/bpgenvm-c samples/foo.mod
-build/bpgenvm-c --trace samples/foo.mod      # trace per-instrucción
-build/bpgenvm-c --mem=131072 samples/foo.mod # 128 KiB de RAM
-```
+Requirements: GCC (MinGW on Windows) and `make`. From the root of BasicPlus,
+cloned with its submodules:
 
-## Decisiones de diseño
-
-- **C99 puro**, sin C++. Facilita freestanding builds para MCU.
-- **Buffer de memoria provisto por el caller** (`bpvm_init(mem, size, …)`).
-  La VM no llama `malloc` en runtime (en F1 sí para la estructura
-  de control; F2 expondrá una variante "all-static").
-- **Big-endian en memoria**: los `.mod` viajan en BE; las helpers
-  `bpvm_read_u32_be` / `bpvm_write_u32_be` cubren el swap en cada
-  acceso. Coste pequeño en MCUs little-endian; gana portabilidad.
-- **FreeRTOS** como plataforma de threading objetivo (F4+). Linux dev
-  vía FreeRTOS-POSIX para tener UNA sola implementación.
-- **Caller decide la salida** vía `bpvm_set_output(cb, user)`. Sin
-  callback, los `PRINT_*` van a `stdout` con `fwrite()`.
-
-## Compatibilidad con la VM Java
-
-Los mismos `.mod` que ejecuta `miVM` deben ejecutarse aquí. Cualquier
-divergencia es un bug — en cualquiera de las dos. Como referencia:
-
-```
-# Compilar un .bp con el frontend Java
-cd ..
-java -jar toolchain/lexer-java/target/basicplus-frontend-1.0.0-shaded.jar \
-     samples/foo.bp --compile out --backend=mivm
-
-# Ejecutar con la VM Java
-java -jar toolchain/miVM/target/bpgenvm-1.0.jar out/Foo.mod
-
-# Ejecutar con la VM C
-cd bpgenvm-c
-make && ./build/bpgenvm-c ../out/Foo.mod
+```sh
+git clone --recursive https://github.com/micro32-suite/BasicPlus.git
+cd BasicPlus
+make -C bpgenvm-c          # bpgenvm-c/build/bpgenvm-c: the C VM for the PC
+make -C bpgenvm-c sim      # bpgenvm-c/build/bpvm-sim.exe: the simulated micro the IDE talks to
 ```
 
-La salida debe ser idéntica byte por byte (módulo el banner inicial
-"=== INICIANDO EJECUCION ===" que cada VM emite a su manera).
+To run a program — compiled by the [toolchain](https://github.com/micro32-suite/toolchain);
+`--libdir` says where the standard library is:
+
+```sh
+java -jar toolchain/lexer-java/target/basicplus-frontend.jar samples/blink.bp \
+     --compile samples --backend=mivm
+bpgenvm-c/build/bpgenvm-c --libdir=bpstdlib samples/Blink.mod
+```
+
+With `LVGL=1` (`make -C bpgenvm-c LVGL=1`), the graphical interface opens in a
+window, and `--screen=WxH` imitates a board's panel. That is on Windows, with
+LVGL and SDL2 downloaded into `third_party/`.
+
+## Build (firmware)
+
+Each family, with its own toolchain: pico-sdk and ninja for the RP2350, ESP-IDF
+for the ESP32s, STM32CubeIDE for the STM32s. The detail, in the READMEs of
+[`pico/`](pico/README.md), [`esp32/`](esp32/README.md) and
+[`stm32/`](stm32/README.md), and in the `sdkconfig.defaults` of the other
+ESP32s; flashing, in [Installing the
+firmware](https://github.com/micro32-suite/BasicPlus/blob/main/docs/en/INSTALAR_FIRMWARE.md).
+
+## The rule it lives by
+
+The same `.mod` runs on this VM and on the Java VM of
+[toolchain](https://github.com/micro32-suite/toolchain), and **a program's
+output must be byte-identical on both**. Every feature is done first in Java,
+then here — with its output compared byte for byte against Java's — and only
+then does it go to the boards. More in [BasicPlus from the
+inside](https://micro32-suite.github.io/BasicPlus/bp-desde-dentro.html)
+*(Spanish)*.
+
+## License
+
+[MIT](LICENSE). The third-party code in `third_party/` keeps its own license,
+next to it.
