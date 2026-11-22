@@ -1,0 +1,62 @@
+{
+  "_comentario": "La segunda tanda de V9 (22-nov), en la Pico 2 y la P4: las seis de la prueba de fuego (tanda_prueba.json) y lo que cambia en la VM-C: #781 (el prefijo WIDE: DatosAnchos, con 70 000 bytes de datos delante de todo, y DatosGrandes, el camino de 16 bits de #768) y #830 (cuándo crece la tabla de handles: HeapInfo y HeapCompact).",
+  "pruebas": [
+    {
+      "nombre": "MathRango",
+      "fuente": "samples/MathRango.bp"
+    },
+    {
+      "nombre": "ThrowSinAtrapar",
+      "fuente": "samples/ThrowSinAtrapar.bp"
+    },
+    {
+      "nombre": "ThreadTrasMain",
+      "fuente": "samples/ThreadTrasMain.bp"
+    },
+    {
+      "nombre": "MachineId",
+      "fuente": "samples/MachineId.bp",
+      "criterio": "no-peta"
+    },
+    {
+      "nombre": "GuiWinJson",
+      "fuente": "samples/GuiWinJson.bp",
+      "necesita": [
+        "pantalla"
+      ],
+      "recursos": [
+        "samples/formdemo/resources/main.win"
+      ],
+      "timeout_s": 60
+    },
+    {
+      "nombre": "GuiShot",
+      "fuente": "samples/GuiShot.bp",
+      "necesita": [
+        "pantalla"
+      ],
+      "artefactos": [
+        "GuiShot.shot"
+      ],
+      "timeout_s": 60,
+      "criterio": "no-peta"
+    },
+    {
+      "nombre": "DatosGrandes",
+      "fuente": "bpgenvm-c/samples/DatosGrandes.bp"
+    },
+    {
+      "nombre": "DatosAnchos",
+      "fuente": "bpgenvm-c/samples/DatosAnchos.bp",
+      "timeout_s": 60
+    },
+    {
+      "nombre": "HeapInfo",
+      "fuente": "bpgenvm-c/samples/HeapInfo.bp"
+    },
+    {
+      "nombre": "HeapCompact",
+      "fuente": "bpgenvm-c/samples/HeapCompact.bp"
+    }
+  ]
+}
