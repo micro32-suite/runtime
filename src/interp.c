@@ -848,6 +848,28 @@ static void bpvm_free_owned(bpvm_t* vm, bpref_t r) {
     bpvm_heap_soltar_owned(vm, r);
 }
 
+/* V9 #781 — ¿puede ir esta instruccion tras WIDE? Las que llevan el desplazamiento de un DATO del modulo (las 19 de la
+ * marca «doff» de OPCODES.md; espejo de OpCode.llevaDato). Las variantes S8 no: ya llegan con su byte. */
+static int op_lleva_dato(uint8_t op) {
+    switch (op) {
+    case OP_GET_GLOBAL: case OP_SET_GLOBAL: case OP_LEA_GLOBAL:
+    case OP_GET_GLOBAL_I8: case OP_GET_GLOBAL_U8: case OP_GET_GLOBAL_I16: case OP_GET_GLOBAL_U16:
+    case OP_SET_GLOBAL_I8: case OP_SET_GLOBAL_I16: case OP_GET_GLOBAL_L: case OP_SET_GLOBAL_L:
+    case OP_NEW_OBJECT: case OP_INSTANCEOF: case OP_TRY_BEGIN:
+    case OP_CHECKCAST: case OP_CHECKCAST_EXT: case OP_CHECKCAST_REF: case OP_CHECKCAST_IFAZ_REF:
+    case OP_LEA_STR:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* V9 #781 — el desplazamiento de un DATO del modulo, y el pc, detras: en 16 bits (bpvm_read_csoff_be, hasta 64 KB por
+ * debajo del CS) o, tras WIDE, en 32 con signo. `ancho` y `pc`, los del bucle de bpvm_interp_run_quantum. Sin WIDE, una
+ * comparacion que nunca se cumple: en el camino de siempre no se nota. */
+#define LEE_DOFF() (ancho ? (pc += 4u, bpvm_read_i32_be(mem + pc - 4u)) \
+                          : (pc += 2u, bpvm_read_csoff_be(mem + pc - 2u)))
+
 /* Ejecuta el thread `tc` durante hasta `max_ops` opcodes o hasta que
  * el thread ceda (yield, sleep, mutex_lock contended, join, HALT,
  * THREAD_EXIT). Setea *yielded a 1 si cedió, 0 si quedó RUNNABLE
@@ -986,7 +1008,23 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
         }
 
         uint8_t op = mem[pc++];
+        int ancho = 0;   /* V9 #781: tras WIDE (abajo), los doff de la instruccion, en 32 bits (LEE_DOFF) */
+    redespacha:
         switch (op) {
+
+        case OP_WIDE: {
+            /* V9 #781 — el prefijo: la instruccion que sigue lleva sus desplazamientos de dato en 32 bits. Se vuelve a
+             * despachar sin pasar por lo de arriba (el depurador, el tope de la pila): el par es UNA instruccion. Solo
+             * delante de una que lleve un dato; lo demas es un .mod roto, como un opcode desconocido. */
+            op = mem[pc++];
+            if (!op_lleva_dato(op)) {
+                bpvm_diag_urgente("[bpvm-c] WIDE delante de un opcode sin dato: 0x%02X en PC %" PRIu32, op, pc - 2u);
+                exit_status = BPVM_ERR_BAD_OPCODE;
+                goto done;
+            }
+            ancho = 1;
+            goto redespacha;
+        }
 
         case OP_HALT:
             /* HALT: termina el thread y la VM si es el main. */
@@ -1189,12 +1227,12 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
             sp += 8; break;
         }
         case OP_GET_GLOBAL: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             int32_t v = bpvm_read_i32_be(mem + (uint32_t)((int32_t)cs + soff));
             bpvm_write_i32_be(mem + sp, v); sp += 4; break;
         }
         case OP_SET_GLOBAL: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             sp -= 4; int32_t v = bpvm_read_i32_be(mem + sp);
             bpvm_write_i32_be(mem + (uint32_t)((int32_t)cs + soff), v);
             break;
@@ -1222,35 +1260,35 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
          * trunca a los bytes bajos. Big-endian también dentro del dato, como todo
          * aquí. */
         case OP_GET_GLOBAL_I8: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             int8_t v = (int8_t) mem[(uint32_t)((int32_t)cs + soff)];
             bpvm_write_i32_be(mem + sp, (int32_t) v); sp += 4; break;
         }
         case OP_GET_GLOBAL_U8: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             uint8_t v = mem[(uint32_t)((int32_t)cs + soff)];
             bpvm_write_i32_be(mem + sp, (int32_t) v); sp += 4; break;
         }
         case OP_GET_GLOBAL_I16: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             uint32_t addr = (uint32_t)((int32_t)cs + soff);
             int32_t raw = ((int32_t) mem[addr] << 8) | (int32_t) mem[addr + 1];
             bpvm_write_i32_be(mem + sp, (int32_t)(int16_t) raw); sp += 4; break;
         }
         case OP_GET_GLOBAL_U16: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             uint32_t addr = (uint32_t)((int32_t)cs + soff);
             int32_t raw = ((int32_t) mem[addr] << 8) | (int32_t) mem[addr + 1];
             bpvm_write_i32_be(mem + sp, raw); sp += 4; break;
         }
         case OP_SET_GLOBAL_I8: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             sp -= 4; int32_t v = bpvm_read_i32_be(mem + sp);
             mem[(uint32_t)((int32_t)cs + soff)] = (uint8_t)(v & 0xFF);
             break;
         }
         case OP_SET_GLOBAL_I16: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             sp -= 4; int32_t v = bpvm_read_i32_be(mem + sp);
             uint32_t addr = (uint32_t)((int32_t)cs + soff);
             mem[addr]     = (uint8_t)((v >> 8) & 0xFF);
@@ -1260,7 +1298,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
         case OP_LEA_STR:        /* V8 H9.1 (#786): un literal de cadena; fuera de un overlay, lo mismo que LEA_GLOBAL */
         case OP_LEA_STR_S8: {
             int32_t soff;
-            if (op == OP_LEA_STR) { soff = bpvm_read_csoff_be(mem + pc); pc += 2; }
+            if (op == OP_LEA_STR) { soff = LEE_DOFF(); }
             else                  { soff = (int8_t) mem[pc++]; }
             if (cs >= vm->overlay_cs && bpvm_sabotaje_overlay != 1) {   /* en un módulo de un overlay, un string del heap: sobrevive a la descarga */
                 tc->sp = sp; tc->bp = bp; tc->pc = pc; tc->cs = cs;   /* SAFEPOINT GC */
@@ -1272,7 +1310,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
             sp += 8; break;
         }
         case OP_LEA_GLOBAL: {   /* H1.2a: dirección de global (string-const/array fijo) = ref 8 bytes */
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             bpvm_write_i64_be(mem + sp, (int64_t)(uint32_t)((int32_t)cs + soff));
             sp += 8; break;
         }
@@ -1675,12 +1713,12 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
             bpvm_write_i64_be(mem + (uint32_t)((int32_t) bp + soff), v); break;
         }
         case OP_GET_GLOBAL_L: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             int64_t v = bpvm_read_i64_be(mem + (uint32_t)((int32_t) cs + soff));
             bpvm_write_i64_be(mem + sp, v); sp += 8; break;
         }
         case OP_SET_GLOBAL_L: {
-            int32_t soff = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t soff = LEE_DOFF();
             sp -= 8; int64_t v = bpvm_read_i64_be(mem + sp);
             bpvm_write_i64_be(mem + (uint32_t)((int32_t) cs + soff), v); break;
         }
@@ -2019,7 +2057,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
         }
         case OP_NEW_OBJECT: case OP_NEW_OBJECT_REF: {
             uint32_t class_ptr;
-            if (op == OP_NEW_OBJECT) { int32_t cs_off = bpvm_read_csoff_be(mem + pc); pc += 2; class_ptr = (uint32_t)((int32_t) cs + cs_off); }
+            if (op == OP_NEW_OBJECT) { int32_t cs_off = LEE_DOFF(); class_ptr = (uint32_t)((int32_t) cs + cs_off); }
             else BPVM_REF_LEE(class_ptr);
             uint16_t num_fields = bpvm_read_u16_be(mem + class_ptr
                                                     + BPVM_CLS_OFF_NUM_FIELDS);
@@ -2195,7 +2233,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
         case OP_CHECKCAST_IFAZ_REF: {
             uint32_t ifaz;
             BPVM_REF_LEE(ifaz);
-            int32_t name_off = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t name_off = LEE_DOFF();
             bpref_t obj = bpref_load(vm, sp - BPVM_REF_SIZE);   /* peek */
             int ok = 1;
             if (!bpref_is_null(obj)) {
@@ -2223,7 +2261,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
 
         case OP_INSTANCEOF: case OP_INSTANCEOF_REF: {
             uint32_t expected;
-            if (op == OP_INSTANCEOF) { int32_t cs_off = bpvm_read_csoff_be(mem + pc); pc += 2; expected = (uint32_t)((int32_t) cs + cs_off); }
+            if (op == OP_INSTANCEOF) { int32_t cs_off = LEE_DOFF(); expected = (uint32_t)((int32_t) cs + cs_off); }
             else BPVM_REF_LEE(expected);
             sp -= BPVM_REF_SIZE; bpref_t obj = bpref_load(vm, sp);
             int32_t result = 0;
@@ -2248,8 +2286,8 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
          * opcode). Mira SIN CONSUMIR: si pasa, el valor sigue su camino con el
          * tipo nuevo; si no, RuntimeError atrapable que NOMBRA el tipo. */
         case OP_CHECKCAST: {
-            int32_t cls_off  = bpvm_read_csoff_be(mem + pc); pc += 2;
-            int32_t name_off = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t cls_off  = LEE_DOFF();
+            int32_t name_off = LEE_DOFF();
             bpref_t obj = bpref_load(vm, sp - BPVM_REF_SIZE);   /* peek */
             int ok = 1;
             if (!bpref_is_null(obj)) {
@@ -2319,7 +2357,7 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
                 }
                 expected_abs = (uint32_t)((int32_t) cs + cls_off);
             }
-            int32_t name_off = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t name_off = LEE_DOFF();
             bpref_t obj = bpref_load(vm, sp - BPVM_REF_SIZE);   /* peek */
             int ok = 1;
             if (!bpref_is_null(obj)) {
@@ -2439,10 +2477,11 @@ bpvm_status_t bpvm_interp_run_quantum(bpvm_t* vm, bpvm_thread_t* tc,
         case OP_TRY_BEGIN: {
             /* Operando: handler_rel:i32 + cls_off:i16. handler_pc es
              * RELATIVO al instruction address del TRY_BEGIN (= pc-1).
-             * Misma convención que JUMP. */
-            uint32_t instr_addr = pc - 1;
+             * Misma convención que JUMP. V9 #781: tras WIDE, el del prefijo (el
+             * par es UNA instruccion), como en miVM (currentPC) y el compilador. */
+            uint32_t instr_addr = pc - 1u - (uint32_t) ancho;
             int32_t handler_rel = bpvm_read_i32_be(mem + pc); pc += 4;
-            int32_t cls_off     = bpvm_read_csoff_be(mem + pc); pc += 2;
+            int32_t cls_off     = LEE_DOFF();
             int32_t handler_pc  = (int32_t) instr_addr + handler_rel;
             int32_t expected_cls = (cls_off == 0) ? 0
                                    : (int32_t)((int32_t) cs + cls_off);

@@ -302,5 +302,10 @@
  * LEA_GLOBAL: un .mod mide lo mismo que antes. Espejo de OpCode.java. */
 #define OP_LEA_STR             0xC2   /* soff i16 : ( -- ref ) */
 #define OP_LEA_STR_S8          0xC3   /* soff i8  : ( -- ref ) */
+/* 0xC4 — V9 #781: EL PREFIJO DE LOS DATOS LEJANOS, como el `wide` de la JVM. Delante de una instruccion que lleva el
+ * desplazamiento de un DATO del modulo (las 19 de la marca «doff» de OPCODES.md), cada uno de sus desplazamientos de dato
+ * va en 32 bits con signo, en vez de los 16 que solo llegan a 64 KB por debajo del CS. Lo pone el compilador, y solo
+ * cuando un dato no llega. El par es UNA instruccion (el depurador, el cuanto). Espejo de OpCode.java. */
+#define OP_WIDE                0xC4   /* prefijo : la instruccion de dato que sigue, con sus doff en i32 */
 
 #endif /* BPVM_OPCODES_H */
