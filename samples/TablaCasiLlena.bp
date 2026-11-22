@@ -1,0 +1,38 @@
+// TablaCasiLlena.bp — V9 #830 (22-nov): la tabla de handles casi llena de vivos. 410 objetos vivos, más su array y los
+// pocos del arranque (4): unos 415 —la prueba (test/test_cola.c, la 24) hace nacer la tabla con 512 huecos: el 81 %, por
+// debajo de la marca (448) y por encima de lo que pide crecer (384)—, y 20 000 bloques de 16 B que son basura en cuanto
+// se piden, con la colecta por volumen apagada: cada colecta es de la marca de la tabla. Antes de #830, tras esa colecta
+// la tabla sólo crecía si no reciclaba NINGÚN hueco: aquí reciclaba unos pocos, no crecía, y volvía a colectar en cuanto
+// los gastaba (cientos de colectas). Ahora crece. Determinista en el resultado: «vivos: 410».
+module TablaCasiLlena
+  class Caja
+    var v: integer
+    public function Caja(v: integer)
+      this.v := v
+    end Caja
+  end Caja
+
+  function Main()
+    var vivos: Object[] := newObjArray(410)
+    var i: integer := 0
+    while i < 410 do
+      vivos[i] := Caja(i)
+      i := i + 1
+    endwh
+    i := 0
+    while i < 20000 do
+      var b: byte[] := newByteArray(16)
+      b[0] := 1
+      i := i + 1
+    endwh
+    var n: integer := 0
+    i := 0
+    while i < 410 do
+      if vivos[i] != null then
+        n := n + 1
+      endif
+      i := i + 1
+    endwh
+    print "vivos: " + n
+  end Main
+end TablaCasiLlena

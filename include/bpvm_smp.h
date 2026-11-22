@@ -201,6 +201,9 @@ typedef struct bpvm_cola {
     int     sabotaje_mutex;          /* #831: las entradas de los Mutex que mueren no se reutilizan, como antes */
     int     sabotaje_sinparar;       /* V8 #840 (al final, como los de #829): el KILL no llega a la VM (bpvm_request_kill):
                                       * el programa no para, como uno metido en C que no vuelve (run_tarea_smoke, M) */
+    /* V9 #830 (al final, como los de #829) */
+    int     sabotaje_crecer;         /* #830: tras la colecta de la marca, la tabla crece sólo si no recicló nada, como antes */
+    uint32_t ensayo_tabla_inicial;   /* #830: los huecos con que nace la tabla de handles (0: los de siempre, heap/512) */
 } bpvm_cola_t;
 
 /* El nombre de antes: `vm->smp` es la cola, cuando el programa lo ejecuta más de un run. */

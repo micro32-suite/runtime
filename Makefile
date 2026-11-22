@@ -2014,13 +2014,14 @@ test-frcond:
 # el error del programa y un File compartido; con --sabotaje-owner, -lineas, -suyo, -zona, -colecta y -error. Y la 21
 # (#762) y la 22 (#829): la reserva que no cabe y la tabla de handles sin sitio tras la colecta de otro, que tienen que
 # colectar ellas; con --sabotaje-reserva y --sabotaje-tabla. Y la 23 (#831): los Mutex que mueren sueltan su entrada de
-# la tabla de mutex; con --sabotaje-mutex.
+# la tabla de mutex; con --sabotaje-mutex. Y la 24 (V9 #830): la tabla de handles casi llena de vivos crece en vez de
+# colectar sin parar; con --sabotaje-crecer.
 COLA_BIN = build/test_cola.exe
 test-cola: $(LIBOBJ)
 	@mkdir -p build
-	$(call fixture,Interbloqueo MutexGc FinJunto GcConcurrente EvDosRuns EvHiloMuere FicherosDosRuns OwnerCarrera LineasLargas JoinLinea ListDirDos ColectaAjena ErrorPrimero FileCompartido UnHiloCalcula CadenasUnHilo GuiDosRuns GuiAnidadaGc GuiMismoPadre ReservaAjena TablaAjena MutexSuelto)
+	$(call fixture,Interbloqueo MutexGc FinJunto GcConcurrente EvDosRuns EvHiloMuere FicherosDosRuns OwnerCarrera LineasLargas JoinLinea ListDirDos ColectaAjena ErrorPrimero FileCompartido UnHiloCalcula CadenasUnHilo GuiDosRuns GuiAnidadaGc GuiMismoPadre ReservaAjena TablaAjena MutexSuelto TablaCasiLlena)
 	$(call stdlibdep,Core Gui Json Collections Str)
-	@if [ ! -f samples/Interbloqueo.mod ] || [ ! -f samples/MutexGc.mod ] || [ ! -f samples/FinJunto.mod ] || [ ! -f samples/GcConcurrente.mod ] || [ ! -f samples/EvDosRuns.mod ] || [ ! -f samples/EvHiloMuere.mod ] || [ ! -f samples/FicherosDosRuns.mod ] || [ ! -f samples/OwnerCarrera.mod ] || [ ! -f samples/LineasLargas.mod ] || [ ! -f samples/JoinLinea.mod ] || [ ! -f samples/ListDirDos.mod ] || [ ! -f samples/ColectaAjena.mod ] || [ ! -f samples/ErrorPrimero.mod ] || [ ! -f samples/FileCompartido.mod ] || [ ! -f samples/UnHiloCalcula.mod ] || [ ! -f samples/CadenasUnHilo.mod ] || [ ! -f samples/GuiDosRuns.mod ] || [ ! -f samples/GuiAnidadaGc.mod ] || [ ! -f samples/GuiMismoPadre.mod ] || [ ! -f samples/ReservaAjena.mod ] || [ ! -f samples/TablaAjena.mod ] || [ ! -f samples/MutexSuelto.mod ]; then \
+	@if [ ! -f samples/Interbloqueo.mod ] || [ ! -f samples/MutexGc.mod ] || [ ! -f samples/FinJunto.mod ] || [ ! -f samples/GcConcurrente.mod ] || [ ! -f samples/EvDosRuns.mod ] || [ ! -f samples/EvHiloMuere.mod ] || [ ! -f samples/FicherosDosRuns.mod ] || [ ! -f samples/OwnerCarrera.mod ] || [ ! -f samples/LineasLargas.mod ] || [ ! -f samples/JoinLinea.mod ] || [ ! -f samples/ListDirDos.mod ] || [ ! -f samples/ColectaAjena.mod ] || [ ! -f samples/ErrorPrimero.mod ] || [ ! -f samples/FileCompartido.mod ] || [ ! -f samples/UnHiloCalcula.mod ] || [ ! -f samples/CadenasUnHilo.mod ] || [ ! -f samples/GuiDosRuns.mod ] || [ ! -f samples/GuiAnidadaGc.mod ] || [ ! -f samples/GuiMismoPadre.mod ] || [ ! -f samples/ReservaAjena.mod ] || [ ! -f samples/TablaAjena.mod ] || [ ! -f samples/MutexSuelto.mod ] || [ ! -f samples/TablaCasiLlena.mod ]; then \
 	  echo "FAIL test-cola: faltan los .mod de la prueba (Interbloqueo, MutexGc, FinJunto, GcConcurrente, EvDosRuns, EvHiloMuere, FicherosDosRuns y los de la revisión: OwnerCarrera, LineasLargas, JoinLinea, ListDirDos, ColectaAjena, ErrorPrimero, FileCompartido; y UnHiloCalcula, de #662; y CadenasUnHilo, de la 3.2; y GuiDosRuns y GuiAnidadaGc, de LVGL con dos runs) y no se han podido generar"; exit 1; \
 	fi
 	@# V7/H12, LVGL con dos runs: la lista de los builtins de la GUI que sólo ejecuta el run 0 (builtins.c,
@@ -2152,7 +2153,13 @@ test-cola: $(LIBOBJ)
 	 if [ $$st -ne 0 ] && grep -q 'SABOTEADO.*FAIL' build/cola_sab20.out; then \
 	   echo "  (rojo, como debe: sin reutilizar las entradas, la tabla de mutex crece con cada uno)"; \
 	 else echo "FAIL test-cola: el sabotaje --sabotaje-mutex no se caza (salida $$st)"; exit 1; fi
-	@echo "PASS test-cola (y sus veinte sabotajes, rojos)"
+	@# V9 #830: tras la colecta de la marca, la tabla crece sólo si no recicló nada, como antes: casi llena de vivos, colecta sin parar.
+	@(cd samples && timeout 240 ../$(COLA_BIN) Interbloqueo.mod MutexGc.mod FinJunto.mod GcConcurrente.mod EvDosRuns.mod EvHiloMuere.mod FicherosDosRuns.mod --sabotaje-crecer \
+	   >../build/cola_sab21.out 2>/dev/null); st=$$?; cat build/cola_sab21.out; \
+	 if [ $$st -ne 0 ] && grep -q 'SABOTEADO.*FAIL' build/cola_sab21.out; then \
+	   echo "  (rojo, como debe: con la regla de antes, la tabla casi llena de vivos no crece y colecta sin parar)"; \
+	 else echo "FAIL test-cola: el sabotaje --sabotaje-crecer no se caza (salida $$st)"; exit 1; fi
+	@echo "PASS test-cola (y sus veintiún sabotajes, rojos)"
 
 # V7/H12, etapa 2 (4-oct) — LA COLA DE HILOS: cada hilo, una struct pedida al arrancarlo y devuelta al acabar (sin
 # array y sin tope; el diseño, de Eduardo). HilosMuchos arranca 120 hilos —40 de uno en uno, 40 a la vez esperando en

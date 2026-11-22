@@ -1785,6 +1785,21 @@ uint32_t bpvm_heap_reservar_pila(bpvm_t* vm, uint32_t bytes) {
  * esto: 1 = hay sitio para ella; 0 = no cabe. V8 #829: 0 ya no es por sí solo el OOM —tras la colecta de otro, quien
  * reserva colecta él y vuelve a mirar (heap_reservar)—, así que el aviso lo da quien se rinde (tabla_sin_sitio).
  * Asume vm_lock tomado. */
+/* V9 #830 — tras la colecta de la marca, ¿la tabla sigue casi llena de vivos? Lo libre —lo que no se ha repartido nunca
+ * y lo reciclado— por debajo del 20 % de la tabla, o de 128 huecos con las tablas chicas. Hasta #830 la tabla sólo crecía
+ * si la colecta no reciclaba NINGÚN hueco: con los vivos cerca del tope reciclaba unos pocos, no crecía, y volvía a
+ * colectar en cuanto se gastaban (un modelo, en FICHAS #830: al 97 % vivo, una colecta cada 124 reservas, 1610 en
+ * 200 000; con esto, 47, y la tabla crece una vez). Hasta el 80 % vivo, las mismas colectas que antes. Se mira DESPUÉS de
+ * colectar, así que la basura no hace crecer la tabla (8 B por hueco dentro del bloque: en la C3 y la C6 cuenta). La misma
+ * regla en la VM-Java (heapAlloc, tablaCasiLlena). Asume vm_lock tomado. */
+static int tabla_casi_llena(const bpvm_t* vm) {
+    uint32_t cap    = vm->handles.cap;
+    uint32_t libres = (vm->handles.next < cap ? cap - vm->handles.next : 0u) + vm->handles.free_top;
+    uint32_t umbral = cap / 5u;
+    if (umbral < 128u) umbral = 128u;
+    return libres < umbral;
+}
+
 static int tabla_con_sitio(bpvm_t* vm) {
     /* #430 — resolver la presion de tabla, si la habia. Dos salidas buenas:
      * la colecta rellena la free-list (recicla) o, si todo sigue VIVO, se
@@ -1792,14 +1807,21 @@ static int tabla_con_sitio(bpvm_t* vm) {
      * "return 0 = OOM atrapable" del heap lleno. El flag se desarma en las
      * dos; volvera a armarse solo al cruzar la marca siguiente. (El segundo
      * termino: mismo lleno-duro que arriba — la colecta de la puerta pudo no
-     * reciclar nada y el flag estar en 0.) */
+     * reciclar nada y el flag estar en 0.)
+     * V9 #830 — y se crece también si recicló pero la tabla sigue casi llena de vivos (tabla_casi_llena), si cabe; si
+     * no cabe (el tope, o el heap vivo), sigue con lo reciclado sin parar el mundo para nada. */
     if (vm->handles.pressure != 0 ||
         (vm->handles.cap != 0u && vm->handles.free_top == 0u &&
          vm->handles.next >= vm->handles.cap)) {
-        if (vm->handles.free_top > 0u) {
-            vm->handles.pressure = 0;          /* reciclado: presion resuelta */
+        int crecer = vm->handles.free_top == 0u
+                     || (!bpvm_la_cola.sabotaje_crecer   /* (sabotaje: SÓLO PRUEBAS, la regla de antes) */
+                         && tabla_casi_llena(vm) && bpvm_handles_puede_crecer(vm));
+        if (!crecer) {
+            vm->handles.pressure = 0;          /* reciclado, y con margen (o sin sitio para crecer): presion resuelta */
         } else if (tabla_crecer(vm)) {   /* #610: con el mundo parado */
-            vm->handles.pressure = 0;          /* todo vivo: tabla mas grande */
+            vm->handles.pressure = 0;          /* todo vivo, o casi (#830): tabla mas grande */
+        } else if (vm->handles.free_top > 0u) {
+            vm->handles.pressure = 0;          /* #830: no creció, pero hay reciclados: con ellos, como antes */
         } else {
             return 0;   /* ni reciclado ni más grande: quien llama decide si es el OOM (V8 #829) */
         }

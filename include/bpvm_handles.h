@@ -88,6 +88,9 @@ int     bpvm_handle_kill(struct bpvm* vm, bpref_t r);
  * quien llama decide si es OOM (la puerta de heap_alloc) o aviso urgente
  * (register, como último recurso). Bajo el vm_lock. */
 int     bpvm_handles_grow(struct bpvm* vm);
+/* V9 #830 — ¿cabría la tabla al doble? La misma cuenta que bpvm_handles_grow (el tope y el heap vivo), sin mover nada
+ * ni parar el mundo: 1 = cabría. Bajo el vm_lock. */
+int     bpvm_handles_puede_crecer(const struct bpvm* vm);
 /* Fase 6 del GC — un slot VIVO cuyo bloque quedó sin marcar es inalcanzable → kill
  * (bump gen + addr=0 + free-list), para que un handle rancio GRITE. ANTES del sweep
  * de heap. Bajo el STW. */

@@ -105,6 +105,8 @@ static int s_sin_umbral;
 static uint32_t s_cap_handles;
 /* La 23 (#831): hasta dónde llegó la tabla de mutex en la última pasada (las entradas que se repartieron). */
 static int s_mutex_tabla;
+/* La 24 (#830): la tabla de handles al acabar la última pasada (sus huecos) y las colectas de ese RUN. */
+static uint32_t s_tabla_cap, s_colectas;
 
 /* Una pasada: `mod` en un bloque de `mem_size` B con el heap hasta `heap` (0: la mitad), con `runs` runs; la salida, a
  * `cb` (con `user`). */
@@ -128,6 +130,8 @@ static bpvm_status_t corre_con(const char* mod, size_t mem_size, size_t heap, in
     s = (runs > 1) ? bpvm_run_smp(vm, runs) : bpvm_run(vm);
     snprintf(s_error, sizeof s_error, "%s", bpvm_runtime_error(vm));
     s_mutex_tabla = vm->mutex_count;   /* la 23 */
+    s_tabla_cap = vm->handles.cap;     /* la 24 */
+    s_colectas = vm->gc_colectas;      /* la 24 */
     bpvm_destroy(vm);
     free(mem);
     return s;
@@ -732,6 +736,46 @@ static int mutex_suelto(int sabotaje) {
                    pasadas, detalle, ultimo);
 }
 
+/* 24. (#830) LA TABLA DE HANDLES CASI LLENA DE VIVOS CRECE, EN VEZ DE COLECTAR SIN PARAR (TablaCasiLlena: unos 415
+ * objetos vivos en una tabla que nace con 512 huecos —el 81 %: por debajo de la marca, 448, y por encima de lo que pide
+ * crecer, 384— y 20 000 bloques de 16 B de basura, con la colecta por volumen apagada: cada colecta es de la marca de la
+ * tabla). Antes, tras la colecta de la marca la tabla sólo crecía si no reciclaba NINGÚN hueco: aquí reciclaba unos pocos,
+ * no crecía y volvía a colectar en cuanto los gastaba. Con 1 run y con 2. Bien: «vivos: 410», la tabla, de más de 512
+ * huecos, y como mucho TABLA_CASI_LLENA_TOPE colectas (el modelo de FICHAS #830 da unas 35). Sabotaje
+ * (--sabotaje-crecer: la regla de antes): la tabla se queda en 512, con cientos de colectas. */
+#define TABLA_CASI_LLENA_INICIAL 512u
+#define TABLA_CASI_LLENA_TOPE    100u
+static int casi_llena(int sabotaje) {
+    int malos = 0, pasadas = 0; char ultimo[96] = ""; char detalle[128];
+    uint32_t mas_colectas = 0, menor_tabla = 0xFFFFFFFFu;
+    s_sin_umbral = 1;
+    bpvm_la_cola.ensayo_tabla_inicial = TABLA_CASI_LLENA_INICIAL;
+    bpvm_la_cola.sabotaje_crecer = sabotaje;
+    for (int runs = 1; runs <= 2; runs++) {
+        for (int i = 0; i < 3; i++, pasadas++) {
+            salida_t o;
+            bpvm_status_t s = corre("TablaCasiLlena.mod", 256 * 1024, 0, runs, &o);
+            if (s_colectas > mas_colectas) mas_colectas = s_colectas;
+            if (s_tabla_cap < menor_tabla) menor_tabla = s_tabla_cap;
+            if (s != BPVM_OK || strstr(o.buf, "vivos: 410") == NULL) {
+                malos++;
+                resume(ultimo, sizeof ultimo, s, o.buf);
+            } else if (s_tabla_cap <= TABLA_CASI_LLENA_INICIAL || s_colectas > TABLA_CASI_LLENA_TOPE) {
+                malos++;
+                snprintf(ultimo, sizeof ultimo, "con %d run%s, la tabla, %u huecos, y %u colectas", runs,
+                         runs > 1 ? "s" : "", (unsigned) s_tabla_cap, (unsigned) s_colectas);
+            }
+        }
+    }
+    s_sin_umbral = 0;
+    bpvm_la_cola.ensayo_tabla_inicial = 0;
+    bpvm_la_cola.sabotaje_crecer = 0;
+    snprintf(detalle, sizeof detalle, " (la tabla, %u huecos o más; como mucho %u colectas por pasada)",
+             (unsigned) menor_tabla, (unsigned) mas_colectas);
+    return informe("24. la tabla de handles casi llena de vivos crece en vez de colectar sin parar, con 1 run y con 2",
+                   sabotaje, malos, pasadas, detalle, ultimo);
+}
+
 int main(int argc, char** argv) {
     bpvm_fs_register_host();
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -743,7 +787,7 @@ int main(int argc, char** argv) {
     }
     int sab_contador = 0, sab_fin = 0, sab_salida = 0, sab_gc = 0, sab_eventos = 0, sab_revive = 0, sab_ficheros = 0;
     int sab_owner = 0, sab_lineas = 0, sab_suyo = 0, sab_zona = 0, sab_colecta = 0, sab_error = 0, sab_aviso = 0;
-    int sab_mundo = 0, sab_gui = 0, sab_anidada = 0, sab_reserva = 0, sab_tabla = 0, sab_mutex = 0;
+    int sab_mundo = 0, sab_gui = 0, sab_anidada = 0, sab_reserva = 0, sab_tabla = 0, sab_mutex = 0, sab_crecer = 0;
     for (int i = 8; i < argc; i++) {
         if (!strcmp(argv[i], "--sabotaje-contador")) sab_contador = 1;
         else if (!strcmp(argv[i], "--sabotaje-fin")) sab_fin = 1;
@@ -765,10 +809,11 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--sabotaje-reserva")) sab_reserva = 1;
         else if (!strcmp(argv[i], "--sabotaje-tabla")) sab_tabla = 1;
         else if (!strcmp(argv[i], "--sabotaje-mutex")) sab_mutex = 1;
+        else if (!strcmp(argv[i], "--sabotaje-crecer")) sab_crecer = 1;
     }
     int sabotaje = sab_contador || sab_fin || sab_salida || sab_gc || sab_eventos || sab_revive || sab_ficheros
                 || sab_owner || sab_lineas || sab_suyo || sab_zona || sab_colecta || sab_error || sab_aviso
-                || sab_mundo || sab_gui || sab_anidada || sab_reserva || sab_tabla || sab_mutex;
+                || sab_mundo || sab_gui || sab_anidada || sab_reserva || sab_tabla || sab_mutex || sab_crecer;
     int fallos = 0;
     if (!sabotaje) fallos += interbloqueo(argv[1]);
     if (!sabotaje || sab_contador) fallos += falso(argv[2], sab_contador);
@@ -794,6 +839,7 @@ int main(int argc, char** argv) {
     if (!sabotaje || sab_reserva) fallos += reserva_ajena(sab_reserva);   /* #762 */
     if (!sabotaje || sab_tabla) fallos += tabla_ajena(sab_tabla);   /* #829 */
     if (!sabotaje || sab_mutex) fallos += mutex_suelto(sab_mutex);   /* #831 */
+    if (!sabotaje || sab_crecer) fallos += casi_llena(sab_crecer);   /* #830 */
     if (fallos == 0 && !sabotaje)
         printf("OK: la cola (H12 2a.2 y 2b): el interbloqueo, con uno y dos runs; ni uno falso; el fin, del último que "
                "sale; nadie dentro al avisar; el gc() del programa, con el mundo parado; los eventos y los ficheros con "
@@ -801,6 +847,7 @@ int main(int argc, char** argv) {
                "compartido; un hilo con dos runs no despierta al otro en vano, ni tras un cuanto (#662) ni tras una "
                "colecta (la 3.2); la GUI con dos runs, toda en el run 0, con su puente aparcado si otro run colecta; y "
                "nadie sin sitio con el heap lleno de basura (#762), ni con la tabla de handles llena de basura (#829); "
-               "y los Mutex que mueren sueltan su entrada (#831)\n");
+               "y los Mutex que mueren sueltan su entrada (#831); y la tabla de handles casi llena de vivos crece en vez "
+               "de colectar sin parar (#830)\n");
     return fallos ? 1 : 0;
 }

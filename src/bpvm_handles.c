@@ -135,7 +135,23 @@ static uint32_t handle_slots_por_heap(const bpvm_t* vm) {
                     ? (uint32_t) (vm->heap_top - vm->heap_start) : 0u;
     uint32_t ini = heap / 512u;                 /* ~0,2 % del heap para empezar */
     if (ini < 256u) ini = 256u;                 /* piso: crecer desde 1 es tonto */
+    if (bpvm_la_cola.ensayo_tabla_inicial)      /* SÓLO PRUEBAS (test_cola, la 24; #830): una tabla que nace sabida */
+        ini = bpvm_la_cola.ensayo_tabla_inicial;
     return ini;
+}
+
+/* V9 #830 — ¿cabría la tabla al doble? Lo pregunta la puerta de la reserva (tabla_con_sitio, heap.c) antes de crecer una
+ * tabla casi llena de vivos: crecer para el mundo ANTES de saber si cabe, y una tabla así en su tope lo pararía en cada
+ * cruce de la marca para nada. La misma cuenta que bpvm_handles_grow, de abajo, sin mover nada. */
+int bpvm_handles_puede_crecer(const bpvm_t* vm) {
+    uint32_t antes   = vm->handles.cap;
+    uint32_t new_cap = antes * 2u;
+    if (antes == 0u) return 1;
+    if (vm->handles.cap_max != 0u && new_cap > vm->handles.cap_max)
+        new_cap = vm->handles.cap_max;
+    if (new_cap <= antes) return 0;
+    uint32_t nuevo_top = (vm->stack_base - new_cap * 8u) & ~7u;
+    return !(nuevo_top < vm->heap_next + vm->heap_reserve || nuevo_top >= vm->stack_base);
 }
 
 /* #451 — LA TABLA VIVE DENTRO DEL BLOQUE DE LA VM, entre el heap y las pilas:
