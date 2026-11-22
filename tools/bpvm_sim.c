@@ -25,12 +25,14 @@
  * Uso:  bpvm-sim [puerto] [fichero-flash] [flashSizeBytes]        (posicional)
  *       bpvm-sim [--port=N] [--flash-file=F] [--flash=N] [--mem=N] [--psram=N]
  *                [--fs=IMG] [--fs-size=N] [--board=NOMBRE] [--screen=WxH]
- *                [--no-screen] [--pack=F]... [--zona-sucia]
+ *                [--no-screen] [--pack=F]... [--packs-file=F] [--zona-sucia]
  *   defaults: 127.0.0.1:5099, "boardsim.flash", 4 MB de flash, 512 KiB de RAM,
  *             imagen de FS "<fichero-flash>.fs".
  *   --pack=<f.pack> (repetible): "graba" la imagen en la zona de packs simulada
  *   (región RAM, 0xFF = NOR virgen) para que PACK_LS la liste y los imports
  *   resuelvan XIP, igual que el --pack= de la VM-C host.
+ *   --packs-file=<f> (V9 #809): la zona, PERMANENTE: el fichero es su espejo; se carga al arrancar y lo que se
+ *   graba o se borra en ella va también al fichero. Sin él, la zona se pierde al cerrar (el IDE lo pasa siempre).
  *   --zona-sucia: la zona empieza con RESTOS (como una partición recién creada sobre
  *   flash usada): está sin formatear, y el micro llega a la app en «casi» (V7/H7).
  *   --flash-falla: la «flash» del ENV no escribe: un ENV_SET contesta FLASH_ERROR y sigue
@@ -283,15 +285,66 @@ static sock_t g_cli         = BAD_SOCK;
  * quadwords de 16 y cada uno UNA vez entre borrados. Lo que lo incumple no se escribe, la cintura falla (el gestor
  * contesta el error de flash) y el porqué sale aquí, con la dirección. */
 static flash_estricta_t g_packs_estricta;   /* mem/size/bloque, en main (g_packs se talla allí) */
+
+/* V9 #809 — la zona de packs, PERMANENTE: `--packs-file=F` es su espejo, byte a byte. Se carga al arrancar (si tiene
+ * el tamaño de la zona; si no está, o es de otro tamaño, la zona arranca virgen y el fichero se rehace), se vuelca
+ * entera tras los --pack= del arranque, y cada borrado o escritura de la cintura lleva su tramo al fichero, en el
+ * momento: el IDE para el simulador sin despedirse (SimRunner.stop), y lo grabado tiene que estar ya en el disco.
+ * Sin la opción, como siempre: RAM que se pierde al cerrar (las pruebas, que quieren la zona limpia). */
+static const char* g_packs_path = NULL;
+static FILE*       g_packs_file = NULL;
+
+static void packs_fichero_cargar(void) {
+    FILE* f = fopen(g_packs_path, "rb");
+    if (!f) { printf("sim: zona de packs virgen (%s no está; se crea)\n", g_packs_path); return; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz != (long) PACKS_REGION_SIZE) {
+        fprintf(stderr, "sim: %s mide %ld bytes y la zona, %u: la zona arranca virgen y el fichero se rehace\n",
+                g_packs_path, sz, (unsigned) PACKS_REGION_SIZE);
+        fclose(f);
+        return;
+    }
+    size_t n = fread(g_packs, 1, PACKS_REGION_SIZE, f);
+    fclose(f);
+    if (n != PACKS_REGION_SIZE) {
+        fprintf(stderr, "sim: %s no se lee entero: la zona arranca virgen\n", g_packs_path);
+        memset(g_packs, 0xFF, PACKS_REGION_SIZE);
+        return;
+    }
+    printf("sim: zona de packs, la de %s\n", g_packs_path);
+}
+
+static void packs_fichero_volcar(void) {
+    FILE* f = fopen(g_packs_path, "wb");
+    if (!f || fwrite(g_packs, 1, PACKS_REGION_SIZE, f) != PACKS_REGION_SIZE) {
+        fprintf(stderr, "sim: no puedo escribir %s: la zona de packs no se guardará\n", g_packs_path);
+        if (f) fclose(f);
+        return;
+    }
+    fclose(f);
+    g_packs_file = fopen(g_packs_path, "r+b");   /* abierto para los tramos de la cintura */
+    if (!g_packs_file) fprintf(stderr, "sim: no puedo reabrir %s: lo que se grabe no se guardará\n", g_packs_path);
+}
+
+static void packs_fichero_tramo(uint32_t off, uint32_t len) {
+    if (!g_packs_file) return;
+    if (fseek(g_packs_file, (long) off, SEEK_SET) != 0
+            || fwrite(g_packs + off, 1, len, g_packs_file) != len || fflush(g_packs_file) != 0)
+        fprintf(stderr, "sim: no se pudo guardar en %s el tramo 0x%06X (+%u)\n", g_packs_path, (unsigned) off,
+                (unsigned) len);
+}
+
 static int sim_pack_erase(void* u, uint32_t off, uint32_t len) {
     (void) u;
-    if (flash_estricta_erase(&g_packs_estricta, off, len) == 0) return 0;
+    if (flash_estricta_erase(&g_packs_estricta, off, len) == 0) { packs_fichero_tramo(off, len); return 0; }
     fprintf(stderr, "sim: zona de packs: %s (#647)\n", g_packs_estricta.error);
     return -1;
 }
 static int sim_pack_program(void* u, uint32_t off, const uint8_t* d, uint32_t len) {
     (void) u;
-    if (flash_estricta_program(&g_packs_estricta, off, d, len) == 0) return 0;
+    if (flash_estricta_program(&g_packs_estricta, off, d, len) == 0) { packs_fichero_tramo(off, len); return 0; }
     fprintf(stderr, "sim: zona de packs: %s (#647)\n", g_packs_estricta.error);
     return -1;
 }
@@ -1041,6 +1094,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
         if (!strncmp(a, "--pack=", 7))            { if (n_packs < 8) packs[n_packs++] = a + 7; }
+        else if (!strncmp(a, "--packs-file=", 13)) g_packs_path = a + 13;   /* V9 #809: la zona, permanente */
         else if (!strcmp(a, "--zona-sucia"))      zona_sucia = 1;   /* V7/H7: el «casi» */
         else if (!strncmp(a, "--port=", 7))       port = atoi(a + 7);
         else if (!strncmp(a, "--flash-file=", 13)) g_flash_path = a + 13;
@@ -1100,6 +1154,7 @@ int main(int argc, char** argv) {
     g_packs_estricta.mem    = g_packs;          /* #647: su flash estricta, sobre la misma región */
     g_packs_estricta.size   = PACKS_REGION_SIZE;
     g_packs_estricta.bloque = g_packs_fl.erase_block;
+    if (g_packs_path) packs_fichero_cargar();   /* V9 #809: la de la última vez (la estricta mira los bytes: casa) */
     /* Un pack que no entra NO tumba el simulador (22-ago). Antes era `return 1`
      * y bastaba con que el IDE le pasara `SQLite.pack` —1,08 MB contra el 1 MB
      * de aqui abajo— para que el micro simulado no arrancase: exit 1 nada mas
@@ -1138,6 +1193,7 @@ int main(int argc, char** argv) {
                             " arranca igual con los que si caben\n", fuera, cargados);
     }
     if (zona_sucia) memset(g_packs, 0x5A, 64);   /* restos: el byte 0 no es BPAK ni 0xFF */
+    if (g_packs_path) packs_fichero_volcar();    /* V9 #809: con lo grabado al arrancar; después, tramo a tramo */
     /* (V7/H7: la zona se monta DESPUÉS del FS, con la regla común; ver abajo.) */
 
     /* --- FS: littlefs sobre una imagen en fichero (MISMO motor que el micro).

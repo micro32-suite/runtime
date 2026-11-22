@@ -2347,7 +2347,7 @@ SIM_SD_SRC = src/bpvm_sd_placa.c src/bpvm_blk.c src/fs_fat.c third_party/fatfs/f
 sim: $(LIBOBJ) $(WIN_RES) $(if $(filter 1,$(LVGL)),build/liblvgl.a build/SDL2.dll,) $(if $(filter 1,$(SQLITE)),build/sql/sqlite3.o build/sql/aot_SQLite.c,)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(if $(filter 1,$(SQLITE)),$(SIM_SQL_FLAGS),) -Ipico -Isrc -Ithird_party/fatfs tools/bpvm_sim.c src/wire_v1_proto.c src/bpvm_repl.c src/bpvm_boot2.c src/bpvm_listdir.c $(SIM_SD_SRC) $(if $(filter 1,$(SQLITE)),$(SIM_SQL_SRC),) $(LIBOBJ) $(WIN_RES) -o $(SIM_OUT) $(LDFLAGS)
-	@echo "sim listo: $(SIM_OUT) [--port=N] [--mem=N] [--psram=N] [--flash=N] [--fs=IMG] [--sd=IMG]"
+	@echo "sim listo: $(SIM_OUT) [--port=N] [--mem=N] [--psram=N] [--flash=N] [--fs=IMG] [--sd=IMG] [--packs-file=F]"
 
 # Los ingredientes de SQLITE=1, si no estan ya (los comparte con test-sqldemo).
 build/sql/sqlite3.o:
@@ -2368,6 +2368,11 @@ boardsim: sim
 boardsim-smoke: sim
 	@echo "--- boardsim smoke (protocolo de gestión de placa) ---"
 	python tools/boardsim_smoke.py
+
+# V9 #809 — la zona de packs del micro simulado, permanente (--packs-file). En la red: compat.sh check-sim.
+simpacks-smoke: sim
+	@echo "--- la zona de packs del sim, permanente (#809) ---"
+	python tools/sim_packs_fichero_smoke.py
 
 # H10 — smoke del wire de FICHEROS + EJECUCIÓN contra el sim (PUT/LIST/GET/RUN…).
 # El sim arranca como lo arranca el IDE: con ../packs/Stdlib.pack grabado (desde
