@@ -1068,6 +1068,27 @@ static size_t parse_size(const char* s) {
     return (size_t) v;
 }
 
+/* V9 #855 (d) — las opciones de uso, para `--help` (a stdout, y 0). Las de SÓLO PRUEBAS, en la cabecera del fuente. */
+static void uso_sim(FILE* f) {
+    fprintf(f, "Uso: bpvm-sim [opciones]       el micro simulado: una placa (wire v1) servida por TCP en 127.0.0.1\n");
+    fprintf(f, "     bpvm-sim [puerto] [fichero-flash] [tamano-flash]       (la forma posicional de antes)\n");
+    fprintf(f, "  --port=N             el puerto (por defecto, 5099)\n");
+    fprintf(f, "  --flash-file=F       el fichero de su flash (por defecto, boardsim.flash); su FS, F.fs\n");
+    fprintf(f, "  --flash=N            el tamano de la flash (por defecto, 4M; admite K y M)\n");
+    fprintf(f, "  --mem=N              la RAM de la VM (por defecto, 512K)\n");
+    fprintf(f, "  --psram=N            la PSRAM (por defecto, ninguna)\n");
+    fprintf(f, "  --fs=IMG             la imagen de su sistema de ficheros (littlefs)\n");
+    fprintf(f, "  --fs-size=N          el tamano de esa imagen\n");
+    fprintf(f, "  --sd=IMG             la imagen de su tarjeta SD\n");
+    fprintf(f, "  --board=NOMBRE       la placa que dice ser\n");
+    fprintf(f, "  --screen=ANCHOxALTO  la pantalla de la GUI\n");
+    fprintf(f, "  --no-screen          sin ventana\n");
+    fprintf(f, "  --pack=F             graba el pack F en su zona de packs (se puede repetir)\n");
+    fprintf(f, "  --packs-file=F       la zona de packs, permanente en el fichero F (sin el, se pierde al cerrar)\n");
+    fprintf(f, "  -h | --help          esta ayuda\n");
+    fprintf(f, "Otras, solo para pruebas: en la cabecera de bpgenvm-c/tools/bpvm_sim.c.\n");
+}
+
 int main(int argc, char** argv) {
     /* SÓLO PRUEBAS (V8 H9, #786): como en test/main.c. Aquí, por lo que no se ve en el PC: con Core en un pack. */
     if (getenv("BPVM_SABOTAJE_OVERLAY")) {
@@ -1093,7 +1114,8 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
-        if (!strncmp(a, "--pack=", 7))            { if (n_packs < 8) packs[n_packs++] = a + 7; }
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { uso_sim(stdout); fflush(stdout); return 0; }   /* V9 #855 (d) */
+        else if (!strncmp(a, "--pack=", 7))       { if (n_packs < 8) packs[n_packs++] = a + 7; }
         else if (!strncmp(a, "--packs-file=", 13)) g_packs_path = a + 13;   /* V9 #809: la zona, permanente */
         else if (!strcmp(a, "--zona-sucia"))      zona_sucia = 1;   /* V7/H7: el «casi» */
         else if (!strncmp(a, "--port=", 7))       port = atoi(a + 7);
@@ -1127,7 +1149,7 @@ int main(int argc, char** argv) {
             }
         }
         else if (!strcmp(a, "--no-screen"))       g_no_screen = 1;
-        else if (a[0] == '-') { fprintf(stderr, "sim: argumento desconocido: %s\n", a); return 2; }
+        else if (a[0] == '-') { fprintf(stderr, "sim: argumento desconocido: %s (las opciones: bpvm-sim --help)\n", a); return 2; }
         else if (npos < 3) pos[npos++] = a;
     }
     /* Compat con la forma posicional del boardsim: [puerto] [flash] [tamaño]. */

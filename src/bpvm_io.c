@@ -83,7 +83,13 @@ static void entregar(struct bpvm_io* io, const char* s, size_t n) {
     /* A1.7: el cable tiene un solo escritor a la vez. */
     bpvm_platform_mutex_lock(&io->tx_mtx);
     if (io->ops.line) io->ops.line(s, n, io->ops.user);
-    else              fwrite(s, 1, n, stdout);
+    else {
+        /* V9 #855 — la línea, de UNA escritura: el CLI del PC deja stdout con búfer (test/main.c) y aquí se vacía tras
+         * cada una. Sin búfer, la C de Windows la escribía a trozos en una tubería, y una línea de la VM (que sale de
+         * otro hilo, al stderr) se metía en medio. */
+        fwrite(s, 1, n, stdout);
+        fflush(stdout);
+    }
     bpvm_platform_mutex_unlock(&io->tx_mtx);
 }
 

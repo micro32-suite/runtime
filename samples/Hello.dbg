@@ -15,6 +15,8 @@ lines
 126 18
 134 20
 vars
+func __init 0
+func __startup 24
 func fib 42
 n -16 4 0 integer
 func Main 98

@@ -114,7 +114,8 @@ static int packs_setup(uint8_t* region,
             fprintf(stderr, "--pack: %s no cabe en la region (%u B)\n", files[i], PACKS_REGION_SIZE);
             return -1;
         }
-        printf("[packs] + %s grabado en 0x%06X" BPVM_EOL, files[i], (unsigned) off);
+        /* V9 #855 (b) — lo de la VM, a la salida de errores: en la estándar, sólo lo que imprime el programa. */
+        fprintf(stderr, "[packs] + %s grabado en 0x%06X\n", files[i], (unsigned) off);
     }
     for (int i = 0; i < n_dels; i++) {
         int32_t off = bpvm_pack_remove(region, PACKS_REGION_SIZE, dels[i]);
@@ -122,7 +123,7 @@ static int packs_setup(uint8_t* region,
             fprintf(stderr, "--pack-del: no hay ningun pack activo llamado '%s'\n", dels[i]);
             return -1;
         }
-        printf("[packs] - '%s' tombstone en 0x%06X" BPVM_EOL, dels[i], (unsigned) off);
+        fprintf(stderr, "[packs] - '%s' tombstone en 0x%06X\n", dels[i], (unsigned) off);
     }
     /* LIST de la cadena resultante (lo que veria el micro en su flash). */
     bpvm_pack_info_t inf[PACKS_MAX_FILES];
@@ -130,15 +131,16 @@ static int packs_setup(uint8_t* region,
     int n = bpvm_pack_scan(region, PACKS_REGION_SIZE, inf, PACKS_MAX_FILES, 1, &end);
     int alive = 0;
     for (int i = 0; i < n && i < PACKS_MAX_FILES; i++) {
-        printf("[packs]   0x%06X  %-24s v'%s'  %7u B  %2u fich  %s%s" BPVM_EOL,
+        fprintf(stderr, "[packs]   0x%06X  %-24s v'%s'  %7u B  %2u fich  %s%s\n",
                (unsigned) inf[i].off, inf[i].nombre, inf[i].vercont,
                (unsigned) inf[i].size_total, (unsigned) inf[i].n_entries,
                inf[i].alive ? "activo" : "borrado",
                inf[i].crc_ok ? "" : "  [CRC MAL]");
         if (inf[i].alive) alive++;
     }
-    printf("[packs] %d packs (%d activos), libre %u B" BPVM_EOL,
+    fprintf(stderr, "[packs] %d packs (%d activos), libre %u B\n",
            n, alive, (end == BPVM_PACK_NO_SPACE) ? 0u : (unsigned) (PACKS_REGION_SIZE - end));
+    fflush(stderr);
     return 0;
 }
 
@@ -155,10 +157,37 @@ static void debug_trace_hook(bpvm_t* vm, bpvm_thread_t* tc,
     }
 }
 
+/* V9 #855 (d) — las opciones, para `--help` (a stdout, y 0) y para cuando falta el .mod (a stderr, y 1). */
+static void uso(FILE* f) {
+    fprintf(f, "Uso: bpgenvm-c [opciones] <fichero.mod> [argumento]\n");
+    fprintf(f, "  --libdir=<carpeta>     el /lib del PC: la stdlib (sin ella, no encuentra Core)\n");
+    fprintf(f, "  --basedir=<carpeta>    la raiz del proyecto (las rutas relativas del programa)\n");
+    fprintf(f, "  --flash-dir=<carpeta>  la flash de la placa: \"/sys/x\" es <carpeta>/sys/x (por defecto, la del usuario)\n");
+    fprintf(f, "  --screen=ANCHOxALTO    la pantalla de la GUI (por defecto, 480x320)\n");
+    fprintf(f, "  --no-screen            sin ventana: la GUI corre sin pantalla\n");
+    fprintf(f, "  --mem=N                la memoria de la VM, en bytes (por defecto, 524288)\n");
+    fprintf(f, "  --stack=KB             la pila del main, como el stack=N del ENV de la placa\n");
+    fprintf(f, "  --smp=N                N workers en paralelo\n");
+    fprintf(f, "  --nogc                 sin recolector, como el gc=0 del ENV de la placa\n");
+    fprintf(f, "  --quantum=N            el cuanto del planificador, como el quantum=N del ENV\n");
+    fprintf(f, "  --trace                traza por instruccion\n");
+    fprintf(f, "  -h | --help            esta ayuda\n");
+    fprintf(f, "Otras, solo para pruebas: --debug-trace[=N], --handlecap=N, --fs=lfs:<imagen>, --pack=<f>,\n");
+    fprintf(f, "--pack-del=<nombre>, --pila=N.\n");
+    fprintf(f, "En la salida estandar, solo lo que imprime el programa; lo de la VM, en la de errores.\n");
+    fprintf(f, "Sale con 0 si acaba bien; 1, excepcion sin atrapar; 2, no se pudo cargar; 3, fallo interno;\n");
+    fprintf(f, "4, sin memoria; 130, parado.\n");
+}
+
 static int main_real(int argc, char** argv) {
-    /* stdout unbuffered para que un crash no se trague output. */
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    /* V9 #855 — stdout y stderr CON búfer, y un fflush tras cada línea (la del programa, en bpvm_io.c; la de la VM,
+     * en diag_stderr): cada línea sale de una vez. Sin búfer, la C de Windows escribe un fprintf o un fwrite a trozos
+     * cuando la salida es una tubería (bp, el IDE, una IA), y con la salida del programa en otro hilo (io) las líneas
+     * se partían: medido, 2600-2800 de 6000 partidas; así, 0. Lo que no hace fflush sale al acabar (exit vacía los
+     * búferes); antes iban sin búfer «para que un crash no se trague output»: lo del programa y los avisos de la VM
+     * siguen saliendo línea a línea. */
+    setvbuf(stdout, NULL, _IOFBF, 1 << 14);
+    setvbuf(stderr, NULL, _IOFBF, 1 << 14);
 #ifdef _WIN32
     /* V8 #755 — la consola del PC: el stdout en binario, para que la C de Windows no cambie los `\n` del programa por
      * `\r\n` (un `\n` es LF, siempre: Eduardo, 31-oct); el salto de cada línea lo pone la VM, el de la plataforma. */
@@ -185,7 +214,8 @@ static int main_real(int argc, char** argv) {
 
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
-        if (strcmp(a, "--trace") == 0)         { trace = 1; }
+        if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) { uso(stdout); fflush(stdout); return 0; }   /* V9 #855 (d) */
+        else if (strcmp(a, "--trace") == 0)    { trace = 1; }
         else if (strcmp(a, "--debug-trace") == 0) {
             debug_trace = 1;
         }
@@ -268,7 +298,7 @@ static int main_real(int argc, char** argv) {
             pack_dels[n_pack_dels++] = a + 11;    /* H3: tombstone tras el grabado */
         }
         else if (a[0] == '-')                  {
-            fprintf(stderr, "Argumento desconocido: %s\n", a);
+            fprintf(stderr, "Argumento desconocido: %s (las opciones: bpgenvm-c --help)\n", a);
             return 2;
         }
         else if (!path)                        { path = a; }
@@ -292,7 +322,7 @@ static int main_real(int argc, char** argv) {
         }
     }
     if (!path) {
-        fprintf(stderr, "Uso: bpgenvm-c [--trace] [--mem=N] [--stack=KB] [--screen=WxH] [--no-screen] <fichero.mod>\n");
+        uso(stderr);
         return 1;
     }
 
@@ -458,7 +488,9 @@ static int main_real(int argc, char** argv) {
 
     if (no_gc) {
         bpvm_set_gc_enabled(vm, 0);
-        printf("=== GC DESACTIVADO (--nogc): memoria de un solo uso ===" BPVM_EOL);
+        /* V9 #855 (b) — un aviso de la VM: a la salida de errores (en la estándar, sólo lo del programa). */
+        fprintf(stderr, "=== GC DESACTIVADO (--nogc): memoria de un solo uso ===\n");
+        fflush(stderr);
     }
 
     if (handle_cap >= 0) {
@@ -484,12 +516,14 @@ static int main_real(int argc, char** argv) {
         bpvm_destroy(vm); free(mem);
         return 1;
     }
+    /* V9 #855 (b) — sin «=== INICIANDO …» ni «=== FIN …»: en la salida estándar, sólo lo que imprime el programa
+     * (Eduardo, 23-nov: «En las VM la salida estándar tal cual … Es el IDE el que puede añadir … el Inicio y Fin de
+     * ejecución»). El estado, en el código de salida; con SMP, un diagnóstico más. */
     if (smp_workers > 0) {
-        printf("=== INICIANDO EJECUCION DE LA VM-C (SMP, workers=%d) ===" BPVM_EOL,
-               smp_workers);
+        fprintf(stderr, "[bpvm-c] SMP: %d workers\n", smp_workers);
+        fflush(stderr);
         s = bpvm_run_smp(vm, smp_workers);
     } else {
-        printf("=== INICIANDO EJECUCION DE LA VM-C ===" BPVM_EOL);
         s = bpvm_run(vm);
     }
     bpvm_io_stop(vm);   /* drena la cola ENTERA antes de seguir imprimiendo */
@@ -506,10 +540,12 @@ static int main_real(int argc, char** argv) {
          * sample que muriese en el corpus. En placa esto no pasa por aqui: el
          * detalle viaja en el `errorMessage` del EXITED. */
         if (s == BPVM_ERR_RUNTIME && re[0]) fprintf(stderr, "=== RuntimeError: %s ===\n", re);
-        /* V8 #582 — dónde, como la VM-Java (Main.java). */
+        /* V8 #582 — dónde, como la VM-Java (Main.java). V9 #855 (c): en crudo, que la VM-C no tiene el .dbg (como en la
+         * placa); con sus nombres la escribe `bp run --c` (la traducción, del lado del host). */
         if (s == BPVM_ERR_RUNTIME && bpvm_runtime_traza(vm)[0]) fprintf(stderr, "=== traza: %s ===\n", bpvm_runtime_traza(vm));
     }
-    printf("=== FIN DE LA EJECUCION (status=%s) ===" BPVM_EOL, bpvm_status_str(s));
+    fflush(stdout);
+    fflush(stderr);
 
     if (debug_trace) {
         fprintf(stderr, "[dbg] total hook hits: %ld\n", dbg_state.total_hits);
