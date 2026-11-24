@@ -5,6 +5,8 @@
 #include "bpvm_out.h"
 #include "bpvm_i2c.h"
 #include "bpvm_bus.h"
+#include "bpvm_gpio.h"     /* #889: los dos pines, antes de dárselos al periférico */
+#include "bpvm_platform.h"
 #include "bpvm.h"          /* bpvm_diag: un turno que no se da se dice en el log */
 #include <stdio.h>
 
@@ -14,12 +16,38 @@ void bpvm_i2c_set_backend(const bpvm_i2c_backend_t* backend) {
     g_backend = backend;
 }
 
+/* V9 #889 — AL ABRIR, UN DISPOSITIVO QUE SE QUEDÓ A MEDIA LECTURA (la placa se reinició en medio: un watchdog, un
+ * pico de tensión). Sujeta los datos esperando sus relojes y el periférico no puede ni hacer su START: -1 en las
+ * primeras operaciones, o en todas. Si los datos están abajo —y sólo entonces— se le dan hasta 9 relojes (acaba su
+ * byte y no recibe su ACK) y un STOP, con los pines, antes de dárselos al periférico. Lo que hace SoftI2c al abrir. */
+static void despierta(int sda, int scl) {
+    int i;
+    if (sda < 0 || scl < 0) return;
+    bpvm_gpio_init(sda, 2); bpvm_gpio_pull(sda, 1);      /* colector abierto: sueltos, y la resistencia interna por si acaso */
+    bpvm_gpio_init(scl, 2); bpvm_gpio_pull(scl, 1);
+    bpvm_platform_busy_wait_us(20);
+    for (i = 0; i < 9 && !bpvm_gpio_read(sda); i++) {
+        bpvm_gpio_write(scl, 0); bpvm_platform_busy_wait_us(5);
+        bpvm_gpio_write(scl, 1); bpvm_platform_busy_wait_us(5);
+    }
+    if (i > 0) {
+        bpvm_gpio_write(scl, 0); bpvm_platform_busy_wait_us(5);
+        bpvm_gpio_write(sda, 0); bpvm_platform_busy_wait_us(5);
+        bpvm_gpio_write(scl, 1); bpvm_platform_busy_wait_us(5);
+        bpvm_gpio_write(sda, 1); bpvm_platform_busy_wait_us(5);
+        bpvm_diag("I2C: los datos (pin %d) estaban abajo al abrir: %d relojes y un STOP", sda, i);
+    }
+    bpvm_gpio_init(sda, 0);
+    bpvm_gpio_init(scl, 0);
+}
+
 /* V7/H6.c G4.a1 — como bpvm_spi_abrir: la regla en bpvm_bus.c, la cintura se abre
  * SOLO la primera vez. En I2C la velocidad es parte de la configuración del bus. */
 int bpvm_i2c_abrir(int bus, int sda, int scl, int baudrate, int quien, char* err, size_t cap) {
     int p[3], hz = 0, recien = 0;
     if (bpvm_bus_abrir(BPVM_BUS_I2C, bus, sda, scl, -1, baudrate, quien, p, &hz, &recien, err, cap) != 0) return -1;
     if (g_backend && g_backend->abrir) {
+        if (recien) despierta(p[0], p[1]);
         if (recien && g_backend->abrir(bus, p[0], p[1], hz) != 0) {
             bpvm_bus_abrir_fallo(BPVM_BUS_I2C, bus, quien);
             snprintf(err, cap, "el I2C %d no se pudo abrir (sda %d, scl %d)", bus, p[0], p[1]);
@@ -75,6 +103,16 @@ static int crudo_read(int bus, int addr, uint8_t* data, size_t n) {
     return (int) n;
 }
 
+/* V9 #888 — 0 bytes es el SONDEO de una dirección (#534), igual en las tres familias: START, la
+ * dirección, su ACK y STOP. La LECTURA de 0 bytes también, y en escritura: al que contesta a una
+ * lectura le toca ya sacar su primer bit y, si es un 0, sujeta los datos y no hay STOP que valga
+ * (el bus de la STM32 se quedaba tomado hasta reabrirlo). En el PC, su línea de siempre. */
+static int sondeo(int bus, int addr) {
+    static const uint8_t nada = 0;
+    if (g_backend->sondeo) return g_backend->sondeo(bus, addr);
+    return g_backend->write ? g_backend->write(bus, addr, &nada, 0) : -1;
+}
+
 /* ── V7/H6.c G4.a2 — cada llamada, un TURNO (V7_IDEAS §H6.11.6b) ──────────────
  * La dirección hace de CS: sólo para decir de quién es el turno si alguien espera
  * demasiado («I2C 0 ocupado (0x58, un pack) desde hace 1000 ms»). */
@@ -86,16 +124,16 @@ int bpvm_i2c_write_como(int quien, int bus, int addr, const uint8_t* data, size_
     char err[128];
     int r;
     if (turno(quien, bus, addr, err, sizeof err) != 0) { bpvm_diag("I2C %d: %s", bus, err); return -1; }
-    r = crudo_write(bus, addr, data, n);
+    r = (n == 0 && g_backend) ? sondeo(bus, addr) : crudo_write(bus, addr, data, n);
     bpvm_bus_dejar(BPVM_BUS_I2C, bus);
-    return r;
+    return r == (int) n ? r : -1;      /* #888: un NAK a media escritura (el SDK de la RP2350 devuelve los que sí) */
 }
 
 int bpvm_i2c_read_como(int quien, int bus, int addr, uint8_t* data, size_t n) {
     char err[128];
     int r;
     if (turno(quien, bus, addr, err, sizeof err) != 0) { bpvm_diag("I2C %d: %s", bus, err); return -1; }
-    r = crudo_read(bus, addr, data, n);
+    r = (n == 0 && g_backend) ? sondeo(bus, addr) : crudo_read(bus, addr, data, n);
     bpvm_bus_dejar(BPVM_BUS_I2C, bus);
     return r;
 }

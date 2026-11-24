@@ -374,6 +374,50 @@ static int pico_i2c_transaccion(int bus, int addr, const bpvm_i2c_msg_t* m, int 
     }
     return 0;
 }
+/* V9 #888 — el SONDEO (0 bytes): START, la dirección, su ACK y STOP. El periférico no sabe —su START y
+ * su STOP van pegados a un dato: con 0 bytes el SDK ni mira el bus y devuelve 0—, así que se hace en sus
+ * dos pines, en colector abierto y con él parado, a unos 60 kHz; al acabar, los pines vuelven a ser suyos
+ * (como MicroPython). El turno del bus es de quien llama, y la operación siguiente lo pone en marcha (el
+ * SDK lo hace en cada una). ⚠️ EL ORDEN de los pines: el reloj, el primero al irse y al volver. Al revés, el
+ * periférico toma la ida por un START y la vuelta no es un STOP: da el bus por ocupado y todo lo que viene
+ * detrás es -1 (visto en la Metro, con un sensor que contesta). */
+static void pico_od(uint pin, int suelto) {
+    gpio_set_dir(pin, suelto ? GPIO_IN : GPIO_OUT);
+    busy_wait_us_32(5);
+}
+static int pico_od_sube(uint scl) {      /* el reloj, arriba; a quien lo sujete se le esperan 2 ms. 0 = no sube */
+    int i;
+    pico_od(scl, 1);
+    for (i = 0; i < 400 && !gpio_get(scl); i++) busy_wait_us_32(5);
+    return gpio_get(scl);
+}
+static int pico_i2c_sondeo(int bus, int addr) {
+    int b = (bus == 1) ? 1 : 0, m, sube = 1, ack = 0;
+    uint sda, scl;
+    if (s_i2c_pin[b][0] < 0) return -1;
+    sda = (uint) s_i2c_pin[b][0]; scl = (uint) s_i2c_pin[b][1];
+    i2c_inst_for(bus)->hw->enable = 0;
+    gpio_set_dir(scl, GPIO_IN); gpio_put(scl, 0); gpio_set_function(scl, GPIO_FUNC_SIO);
+    gpio_set_dir(sda, GPIO_IN); gpio_put(sda, 0); gpio_set_function(sda, GPIO_FUNC_SIO);
+    busy_wait_us_32(5);
+    if (gpio_get(sda) && gpio_get(scl)) {                  /* en reposo; si no, no hay START que hacer */
+        pico_od(sda, 0); pico_od(scl, 0);                  /* START */
+        for (m = 0x80; m && sube; m >>= 1) {               /* la dirección, en escritura */
+            pico_od(sda, (addr << 1) & m);
+            sube = pico_od_sube(scl);
+            pico_od(scl, 0);
+        }
+        pico_od(sda, 1);                                   /* su ACK */
+        if (sube && pico_od_sube(scl)) ack = !gpio_get(sda);
+        pico_od(scl, 0);
+        pico_od(sda, 0);                                   /* STOP */
+        pico_od_sube(scl);
+        pico_od(sda, 1);
+    }
+    gpio_set_function(scl, GPIO_FUNC_I2C);
+    gpio_set_function(sda, GPIO_FUNC_I2C);
+    return ack ? 0 : -1;
+}
 static const bpvm_i2c_backend_t s_pico_i2c_backend = {
     .init   = pico_i2c_init_impl,
     .write  = pico_i2c_write_impl,
@@ -381,6 +425,7 @@ static const bpvm_i2c_backend_t s_pico_i2c_backend = {
     .abrir  = pico_i2c_abrir,          /* V7/H6.c G4.a1 */
     .cerrar = pico_i2c_cerrar,
     .transaccion = pico_i2c_transaccion,   /* V7/H6.c G4.a3: repeated start */
+    .sondeo = pico_i2c_sondeo,             /* V9 #888 */
 };
 
 /* --- Backend SPI del Pico SDK ----------------------------------- */

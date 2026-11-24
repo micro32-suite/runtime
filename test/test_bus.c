@@ -108,8 +108,8 @@ static const bpvm_spi_backend_t SPI_CINTA = { f_init, c_w, c_r, c_t, f_abrir, f_
 /* Y una de I2C que SÍ sabe hacer la transacción (repeated start): la llama una vez y
  * guarda sus mensajes. `g_nak` = el dispositivo no contesta. */
 static int g_tr_llamadas = 0, g_tr_nm = 0, g_tr_addr = -1, g_tr_lee[8], g_tr_n[8], g_nak = 0;
-static int g_iw = 0, g_ir = 0;
-static int  ti_w(int bus, int a, const uint8_t* d, size_t n) { (void) bus; (void) a; (void) d; g_iw++; return (int) n; }
+static int g_iw = 0, g_ir = 0, g_corta = 0;
+static int  ti_w(int bus, int a, const uint8_t* d, size_t n) { (void) bus; (void) a; (void) d; g_iw++; return (int) n - g_corta; }
 static int  ti_r(int bus, int a, uint8_t* d, size_t n) { (void) bus; (void) a; (void) d; g_ir++; return (int) n; }
 static int  ti_trans(int bus, int addr, const bpvm_i2c_msg_t* m, int nm) {
     int i;
@@ -123,6 +123,30 @@ static int  ti_trans(int bus, int addr, const bpvm_i2c_msg_t* m, int nm) {
 }
 static const bpvm_i2c_backend_t I2C_TRANS = { fi_init, ti_w, ti_r, fi_abrir, fi_cerrar, ti_trans };
 static const bpvm_i2c_backend_t I2C_SIN   = { fi_init, ti_w, ti_r, fi_abrir, fi_cerrar, 0 };
+/* V9 #888 — y una con su sondeo (0 bytes). */
+static int g_sond = 0, g_sond_addr = -1;
+static int  ti_sondeo(int bus, int a) { (void) bus; g_sond++; g_sond_addr = a; return g_nak ? -1 : 0; }
+static const bpvm_i2c_backend_t I2C_SOND  = { .init = fi_init, .write = ti_w, .read = ti_r, .abrir = fi_abrir, .cerrar = fi_cerrar, .sondeo = ti_sondeo };
+
+/* V9 #889 — un dispositivo a media lectura en el I2C 1 de la prueba (sda 20, scl 21): sujeta los datos hasta que el
+ * reloj le da `g_faltan` pulsos. Cuenta los que se le dan, si hay STOP (los datos suben con el reloj arriba) y si
+ * alguien mueve una línea. */
+static int g_faltan = 0, g_pulsos = 0, g_yo_sda = 1, g_yo_scl = 1, g_stop = 0, g_movidas = 0;
+static void fa_init(int pin, int mode) { (void) mode; if (pin == 20) g_yo_sda = 1; if (pin == 21) g_yo_scl = 1; }
+static void fa_write(int pin, int v) {
+    g_movidas++;
+    if (pin == 21) { if (v && !g_yo_scl) g_pulsos++; g_yo_scl = v; }
+    if (pin == 20) { if (v && !g_yo_sda && g_yo_scl) g_stop = 1; g_yo_sda = v; }
+}
+static int  fa_read(int pin) { return pin == 20 ? (g_yo_sda && g_pulsos >= g_faltan) : g_yo_scl; }
+static const bpvm_gpio_backend_t GPIO_ATASCADO = { .init = fa_init, .pull = fg_pull, .write = fa_write, .read = fa_read };
+static int abre_atascado(int faltan) {
+    int r;
+    g_faltan = faltan; g_pulsos = g_stop = g_movidas = 0; g_yo_sda = g_yo_scl = 1;
+    r = bpvm_i2c_abrir(1, 20, 21, 100000, BPVM_BUS_PROGRAMA, E, sizeof E);
+    if (r == 0) { char e[160]; bpvm_i2c_soltar(1, BPVM_BUS_PROGRAMA, e, sizeof e); }
+    return r;
+}
 
 /* El log: la última línea de bpvm_diag. */
 static char g_diag[200];
@@ -253,6 +277,22 @@ static void g4a3(void) {
         g_iw = g_ir = 0;
         r = bpvm_i2c_transaccion(1, 0x76, BPVM_BUS_PROGRAMA, m, 2, E, sizeof E);
         caso("una cintura sin repeated start: escribir y leer uno tras otro, en UN turno", r == 7 && g_iw == 1 && g_ir == 1 && !bpvm_bus_tomado(BPVM_BUS_I2C, 1));
+        /* V9 #888 — 0 bytes es el SONDEO de una dirección (#534), al escribir y al leer: nunca una lectura vacía en el cable. */
+        bpvm_i2c_set_backend(&I2C_SOND);
+        g_iw = g_ir = g_sond = 0;
+        caso("escribir y leer 0 bytes: el sondeo de la cintura, con su dirección, y ni una escritura ni una lectura",
+             bpvm_i2c_write(1, 0x76, reg, 0) == 0 && bpvm_i2c_read(1, 0x76, dat, 0) == 0
+             && g_sond == 2 && g_sond_addr == 0x76 && g_iw == 0 && g_ir == 0 && !bpvm_bus_tomado(BPVM_BUS_I2C, 1));
+        g_nak = 1;
+        caso("  y si no hay nadie, -1 las dos", bpvm_i2c_write(1, 0x10, reg, 0) == -1 && bpvm_i2c_read(1, 0x10, dat, 0) == -1 && g_sond_addr == 0x10);
+        g_nak = 0;
+        bpvm_i2c_set_backend(&I2C_SIN);
+        g_iw = g_ir = 0;
+        caso("una cintura sin sondeo: una escritura de 0 bytes, también al leer",
+             bpvm_i2c_write(1, 0x76, reg, 0) == 0 && bpvm_i2c_read(1, 0x76, dat, 0) == 0 && g_iw == 2 && g_ir == 0);
+        g_corta = 1;
+        caso("deja de contestar a media escritura (el SDK de la RP2350 devuelve los bytes que sí) -> -1, en todas", bpvm_i2c_write(1, 0x76, pag, 8) == -1);
+        g_corta = 0;
         bpvm_i2c_set_backend(&I2C_TRANS);
     }
     bpvm_diag_set_sink(0);
@@ -272,6 +312,18 @@ int main(void) {
     for (i = 0; i < 40; i++) g_nivel[i] = -1;
 
     printf("== V7/H6.c G4.a1: el bus es COMPARTIDO; la configuración, una vez ==\n");
+
+    /* ── 0. V9 #889: AL ABRIR, un dispositivo que se quedó a media lectura sale de ahí ── */
+    bpvm_gpio_set_backend(&GPIO_ATASCADO);
+    caso("el I2C 1 con los datos arriba: se abre sin mover una línea", abre_atascado(0) == 0 && g_movidas == 0 && i2c_abrir[1] == 1);
+    caso("un dispositivo al que le faltan 3 relojes: se le dan 3 (y el del STOP), y el bus se abre",
+         abre_atascado(3) == 0 && g_stop == 1 && g_pulsos == 4 && i2c_abrir[1] == 2);
+    caso("le faltan 8: 8 (y el del STOP)", abre_atascado(8) == 0 && g_stop == 1 && g_pulsos == 9);
+    caso("los datos no suben nunca: 9 (y el del STOP) y se acabó; se abre como siempre", abre_atascado(1000) == 0 && g_pulsos == 10 && i2c_abrir[1] == 4);
+    bpvm_bus_reset();
+    memset(i2c_abrir, 0, sizeof i2c_abrir);
+    memset(i2c_cerrar, 0, sizeof i2c_cerrar);
+    bpvm_gpio_set_backend(&GPIO_FALSO);
 
     /* ── 1. EL ENV DECLARA (la C5: spi2 e i2c0) ── */
     g_spi2 = "sck:6,mosi:7,miso:8"; g_i2c0 = "sda:0,scl:1,khz:400"; g_i2c1 = "sda:4,scl:x";

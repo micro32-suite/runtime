@@ -33,7 +33,7 @@ typedef struct {
 
 typedef struct {
     void (*init)(int bus, int sda, int scl, int baudrate);
-    /* Devuelve bytes escritos / leídos, o -1 en error. */
+    /* Devuelve bytes escritos / leídos, o -1 en error. Con 0 bytes, la fachada sondea (#888). */
     int  (*write)(int bus, int addr, const uint8_t* data, size_t n);
     int  (*read)(int bus, int addr, uint8_t* data, size_t n);
     /* V7/H6.c G4.a1 — abrir UNA vez y cerrar; ver bpvm_spi.h. En I2C la velocidad
@@ -45,6 +45,9 @@ typedef struct {
      * libre: con su STOP). Una cintura sin esto: un mensaje tras otro, cada uno con su
      * STOP, dentro del mismo turno. */
     int  (*transaccion)(int bus, int addr, const bpvm_i2c_msg_t* m, int nm);
+    /* V9 #888 — el SONDEO de una dirección (0 bytes): START, la dirección en escritura, su ACK y
+     * STOP. 0 = contesta; -1 = nadie. Sin él, una escritura de 0 bytes (la STM32 sabe hacerla). */
+    int  (*sondeo)(int bus, int addr);
 } bpvm_i2c_backend_t;
 
 void bpvm_i2c_set_backend(const bpvm_i2c_backend_t* backend);
@@ -59,6 +62,8 @@ void bpvm_i2c_cerrar(int bus);
  * llamada es un TURNO del árbitro (bpvm_bus.h); las de BP son del programa y las
  * `_como` dicen quién (las ranuras de la BIOS: un pack). */
 void bpvm_i2c_init(int bus, int sda, int scl, int baudrate);
+/* Los bytes, o -1 si no contesta —o deja de contestar a media escritura—. Con n = 0, las dos
+ * SONDEAN la dirección (#534, #888): 0 si contesta, -1 si no. */
 int  bpvm_i2c_write(int bus, int addr, const uint8_t* data, size_t n);
 int  bpvm_i2c_read(int bus, int addr, uint8_t* data, size_t n);
 int  bpvm_i2c_write_como(int quien, int bus, int addr, const uint8_t* data, size_t n);

@@ -819,6 +819,13 @@ static int esp32_i2c_transaccion(int bus, int addr, const bpvm_i2c_msg_t* m, int
     return (e == ESP_OK) ? 0 : -1;
 }
 
+/* V9 #888 — el SONDEO (0 bytes): el IDF rechaza una escritura vacía (ESP_ERR_INVALID_ARG: -1 con el
+ * dispositivo ahí y todo) y para esto trae su función: START, la dirección en escritura y STOP. */
+static int esp32_i2c_sondeo(int bus, int addr) {
+    if (bus < 0 || bus > 1 || !s_i2c_ready[bus]) return -1;
+    return i2c_master_probe(s_i2c_bus[bus], (uint16_t) addr, ESP32_I2C_TIMEOUT_MS) == ESP_OK ? 0 : -1;
+}
+
 static const bpvm_i2c_backend_t s_esp32_i2c_backend = {
     .init   = esp32_i2c_init_impl,
     .write  = esp32_i2c_write_impl,
@@ -826,6 +833,7 @@ static const bpvm_i2c_backend_t s_esp32_i2c_backend = {
     .abrir  = esp32_i2c_abrir,         /* V7/H6.c G4.a1 */
     .cerrar = esp32_i2c_cerrar,
     .transaccion = esp32_i2c_transaccion,   /* V7/H6.c G4.a3: repeated start */
+    .sondeo = esp32_i2c_sondeo,             /* V9 #888 */
 };
 
 /* ===================== PWM (H14) =====================================
