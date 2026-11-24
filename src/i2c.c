@@ -19,7 +19,7 @@ void bpvm_i2c_set_backend(const bpvm_i2c_backend_t* backend) {
 /* V9 #889 — AL ABRIR, UN DISPOSITIVO QUE SE QUEDÓ A MEDIA LECTURA (la placa se reinició en medio: un watchdog, un
  * pico de tensión). Sujeta los datos esperando sus relojes y el periférico no puede ni hacer su START: -1 en las
  * primeras operaciones, o en todas. Si los datos están abajo —y sólo entonces— se le dan hasta 9 relojes (acaba su
- * byte y no recibe su ACK) y un STOP, con los pines, antes de dárselos al periférico. Lo que hace SoftI2c al abrir. */
+ * byte y no recibe su ACK) y un STOP, con los pines, antes de dárselos al periférico. Lo que hace SoftI2C al abrir. */
 static void despierta(int sda, int scl) {
     int i;
     if (sda < 0 || scl < 0) return;
