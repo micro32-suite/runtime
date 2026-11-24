@@ -4413,7 +4413,9 @@ bpvm_status_t bpvm_call_builtin(bpvm_t* vm, bpvm_thread_t* tc, int id) {
             total += n;
         }
         if (total > BUS_TRAMO) {
-            snprintf(em, sizeof em, "%s: %" PRId64 " bytes supera el máximo de %d bytes por transacción", nom, total, (int) BUS_TRAMO);
+            char dec[24];   /* V9 H3 (#887): sin PRId64, que la newlib-nano de la STM32 no lleva («ld bytes supera…») */
+            dec[bpvm_format_i64(dec, total)] = 0;
+            snprintf(em, sizeof em, "%s: %s bytes supera el máximo de %d bytes por transacción", nom, dec, (int) BUS_TRAMO);
             return builtin_throw(vm, tc, em);
         }
         for (i = 0; i < nops; i++) {   /* ya caben: sumar ahora no se desborda */

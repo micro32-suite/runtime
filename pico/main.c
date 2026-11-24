@@ -222,12 +222,19 @@ static void led_init(void) {
 
 static void led_set(int on) { gpio_put(PICO_DEFAULT_LED_PIN, on ? 1 : 0); }
 
+/* V9 H3 (#882) — EL COLECTOR ABIERTO, EMULADO: el pad del RP2350 no lo tiene. El pestillo, siempre a 0: de SALIDA baja
+ * la línea; de ENTRADA la suelta (el alto lo pone la resistencia), y se lee igual de las dos maneras. Los pines que
+ * están así, uno por bit (los 48 de la B); lo cambian init y soltar, bajo el cerrojo de la HAL, y lo lee write. */
+static volatile uint64_t s_pin_od;
+#define OD_BIT(pin) ((unsigned) (pin) < 64u ? 1ull << (pin) : 0ull)   /* un número de pin imposible, ninguno */
+
 /* V7 #667 (8-oct) — UN PIN QUE UN PROGRAMA SUELTA, A COMO ESTABA (Eduardo: «los pines por defecto deben ser input o
  * nada. Si están como output se debería revertir»). El de un programa, a «nada» —la función NULL, como al cerrar un
  * bus, con el pull-down del reset—; el de la PLACA, a lo que la placa tenía: la tira de la Metro vuelve a la PIO y el
  * LED de la Pico 2 vuelve a ser del firmware (en la Metro el 25 es la línea de la tira, no un LED). */
 static void pico_pin_al_reset(int pin) {
     if (pin < 0) return;
+    s_pin_od &= ~OD_BIT(pin);
     if (neopixel_es_de_placa(pin)) { neopixel_reconectar(pin); return; }
     if (pin == PICO_DEFAULT_LED_PIN && board_desc()->neopixel_pin != PICO_DEFAULT_LED_PIN) { led_init(); return; }
     gpio_set_function((uint) pin, GPIO_FUNC_NULL);
@@ -242,11 +249,14 @@ static void pico_pin_al_reset(int pin) {
  * Reglas para BP:
  *   - mode: 0 = INPUT (gpio_set_dir(pin, GPIO_IN))
  *           1 = OUTPUT (gpio_set_dir(pin, GPIO_OUT))
- *   - value: 0 = LOW, !=0 = HIGH
+ *           2 = OPEN_COLLECTOR, emulado (V9 H3 #882, arriba): nace suelto y sin pull
+ *   - value: 0 = LOW, !=0 = HIGH (en colector abierto, HIGH = suelta)
  *   - pull: 0 = none (disable_pulls), 1 = up, 2 = down
  */
 static void pico_gpio_init_impl(int pin, int mode) {
-    gpio_init((uint) pin);
+    gpio_init((uint) pin);                               /* SIO, de entrada y con el pestillo a 0 */
+    if (mode == 2) { s_pin_od |= OD_BIT(pin); gpio_disable_pulls((uint) pin); }
+    else           s_pin_od &= ~OD_BIT(pin);
     gpio_set_dir((uint) pin, mode == 1 ? GPIO_OUT : GPIO_IN);
 }
 static void pico_gpio_pull_impl(int pin, int pull_mode) {
@@ -257,7 +267,8 @@ static void pico_gpio_pull_impl(int pin, int pull_mode) {
     }
 }
 static void pico_gpio_write_impl(int pin, int value) {
-    gpio_put((uint) pin, value != 0);
+    if (s_pin_od & OD_BIT(pin)) gpio_set_dir((uint) pin, value ? GPIO_IN : GPIO_OUT);
+    else                        gpio_put((uint) pin, value != 0);
 }
 static int  pico_gpio_read_impl(int pin) {
     return gpio_get((uint) pin) ? 1 : 0;
@@ -909,9 +920,9 @@ static int pico_pico_uptime_ms_impl(void) {
  * Una imagen, dos tablas: la A (QFN-60, 30 GPIO, ADC en GP26..29) y la B (QFN-80,
  * 48 GPIO, ADC en GP40..47). La elige `SYSINFO.PACKAGE_SEL` en el arranque (lo
  * que board_desc ya sabía). Todo GPIO del RP2350 es digital, puede dar PWM (todo
- * pin tiene slice) y contar por PIO; no hay colector abierto de verdad.
+ * pin tiene slice) y contar por PIO; el colector abierto, emulado (V9 H3 #882).
  * UART/I2C/SPI: 0 y 1. 12 slices. El reloj sí se ajusta (18..300 MHz). */
-#define RP_P (BPVM_PIN_DIGITAL | BPVM_PIN_PWM | BPVM_PIN_PULSE)
+#define RP_P (BPVM_PIN_DIGITAL | BPVM_PIN_PWM | BPVM_PIN_PULSE | BPVM_PIN_OPEN_DRAIN)
 #define RP_A (RP_P | BPVM_PIN_ANALOG)
 static const uint8_t  s_rp_bus[] = { 0, 1 };
 static const uint16_t s_rp_pin_a[30] = {

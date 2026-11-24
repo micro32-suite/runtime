@@ -104,6 +104,13 @@ static void stm32_gpio_init_impl(int pin, int mode) {
     if (pin < 0 || pin >= STM32_PIN_COUNT) return;
     s_mode[pin] = (mode == 1) ? 1 : (mode == 2) ? 2 : 0;
     s_pull[pin] = 0;   /* init resetea el pull */
+    if (mode == 2) {   /* V9 H3 (#882): el colector abierto nace SUELTO (con el latch a 0 del reset, nacía bajando la línea) */
+        GPIO_TypeDef* port = port_of(pin >> 4);
+        if (port) {
+            enable_port_clk(pin >> 4);
+            HAL_GPIO_WritePin(port, (uint16_t) (1u << (pin & 0x0F)), GPIO_PIN_SET);
+        }
+    }
     reconfigure(pin);
 }
 

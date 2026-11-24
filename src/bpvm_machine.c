@@ -118,12 +118,12 @@ int bpvm_machine_uptime_ms(void) {
 /* ══════════ V7/H4 — LA TABLA DE CAPACIDADES (ver bpvm_machine.h) ══════════ */
 
 /* El perfil del HOST = RP2350A, el mismo de miVM: 30 GPIO (todos digitales, PWM
- * y PIO), ADC en GP26..29 (unidad 0, canales 0..3), sin colector abierto (el
- * RP2350 no lo tiene), UART/I2C/SPI 0 y 1, 12 slices, migas no. */
+ * y PIO), ADC en GP26..29 (unidad 0, canales 0..3), colector abierto en todos (V9 H3
+ * #882: en el RP2350, emulado), UART/I2C/SPI 0 y 1, 12 slices, migas no. */
 static const uint8_t  s_host_uart[] = { 0, 1 };
 static const uint8_t  s_host_i2c[]  = { 0, 1 };
 static const uint8_t  s_host_spi[]  = { 0, 1 };
-#define HP (BPVM_PIN_DIGITAL | BPVM_PIN_PWM | BPVM_PIN_PULSE)
+#define HP (BPVM_PIN_DIGITAL | BPVM_PIN_PWM | BPVM_PIN_PULSE | BPVM_PIN_OPEN_DRAIN)
 #define HA (HP | BPVM_PIN_ANALOG)
 static const uint16_t s_host_pin[30] = {
     HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP, HP,

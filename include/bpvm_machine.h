@@ -95,7 +95,7 @@ typedef struct {
 #define BPVM_PIN_ANALOG      0x02u   /* entrada de ADC (pin_adc_unit/ch dicen cuál) */
 #define BPVM_PIN_PWM         0x04u   /* puede dar PWM */
 #define BPVM_PIN_PULSE       0x08u   /* puede contar pulsos (PIO / PCNT / timer) */
-#define BPVM_PIN_OPEN_DRAIN  0x10u   /* salida en colector abierto de verdad */
+#define BPVM_PIN_OPEN_DRAIN  0x10u   /* salida en colector abierto (en el RP2350, emulado: V9 H3 #882) */
 #define BPVM_PIN_INPUT_ONLY  0x20u   /* sólo entrada (no hay driver de salida) */
 #define BPVM_CAPS_PIN_MAX    160     /* tope del mapa: 8 puertos × 16 + holgura (STM32 con I) */
 

@@ -65,10 +65,17 @@
 #include <string.h>
 #include <stdbool.h>
 
+/* V9 H3 (#882) — las salidas, CON SU ENTRADA: sin ella gpio_get_level da siempre 0 (IDF, gpio.h), y no valían ni leer un
+ * pin en colector abierto —un bus por software lo hace en cada bit— ni el value() y el toggle() de una salida. Y el
+ * colector abierto nace SUELTO y sin pull (el contrato, en bpvm_gpio.h). */
 static void esp32_gpio_init_impl(int pin, int mode) {
     gpio_num_t g = (gpio_num_t) pin;
     gpio_reset_pin(g);
-    gpio_set_direction(g, (mode == 1) ? GPIO_MODE_OUTPUT : (mode == 2) ? GPIO_MODE_OUTPUT_OD : GPIO_MODE_INPUT);   /* V7/H4: 2 = colector abierto */
+    if (mode == 2) {
+        gpio_set_level(g, 1);
+        gpio_set_pull_mode(g, GPIO_FLOATING);
+    }
+    gpio_set_direction(g, (mode == 1) ? GPIO_MODE_INPUT_OUTPUT : (mode == 2) ? GPIO_MODE_INPUT_OUTPUT_OD : GPIO_MODE_INPUT);   /* V7/H4: 2 = colector abierto */
 }
 
 static void esp32_gpio_pull_impl(int pin, int pull_mode) {

@@ -29,7 +29,10 @@ extern "C" {
 /* Tabla de funciones que cada plataforma puede rellenar. Toda función
  * puede ser NULL: en ese caso la VM aplica un stub (logging por stdout). */
 typedef struct {
-    void (*init)(int pin, int mode);           /* mode: 0=INPUT, 1=OUTPUT */
+    /* mode: 0=INPUT, 1=OUTPUT, 2=OPEN_COLLECTOR. V9 H3 (#882) — el contrato del colector abierto, igual en todas las
+     * familias: nace SUELTO y sin pull; write(0) baja la línea y write(1) la SUELTA (el alto lo pone la resistencia); y
+     * read() lee la línea, también la de una salida. Donde el pad no lo tiene (RP2350), se emula por la dirección. */
+    void (*init)(int pin, int mode);
     void (*pull)(int pin, int pull_mode);      /* pull: 0=none, 1=up, 2=down */
     void (*write)(int pin, int value);         /* value: 0=LOW, !=0=HIGH */
     int  (*read)(int pin);                     /* devuelve 0 o 1 */
