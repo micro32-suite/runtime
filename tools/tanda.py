@@ -1181,6 +1181,7 @@ def sello_de(w, arranque=None):
         "uniqueId": info.get("uniqueId", "?"),
         "serverName": h.get("serverName", "?"),
         "serverBuild": h.get("serverBuild", "?"),
+        "version": h.get("version"),         # V9 #907: la de BasicPlus con que se compilo (None: anterior a la 8.5)
         "imageCrc": h.get("imageCrc"),       # V7/H9: el sello de la IMAGEN (None: una imagen de antes)
         "capabilities": h.get("capabilities", []),
         # hallazgo 8: lo que identifica la IMAGEN y el estado de la placa
@@ -1936,8 +1937,8 @@ def escribir_informe(ruta, tanda):
         s = pl["sello"]
         L.append("### Placa %s - %s" % (s["boardName"], s["uniqueId"]))
         L.append("")
-        L.append("- sello: boardName=`%s` uniqueId=`%s` serverName=`%s` serverBuild=`%s` imageCrc=`%s` capacidades=%s" % (
-            s["boardName"], s["uniqueId"], s["serverName"], s["serverBuild"],
+        L.append("- sello: boardName=`%s` uniqueId=`%s` serverName=`%s` serverBuild=`%s` version=`%s` imageCrc=`%s` capacidades=%s" % (
+            s["boardName"], s["uniqueId"], s["serverName"], s["serverBuild"], s.get("version") or "sin (anterior a la 8.5)",
             s.get("imageCrc") or "sin (imagen de antes de V7/H9)", json.dumps(s["capabilities"])))
         if s.get("imagen_local"):
             L.append("- imagen: %s" % s["imagen_local"])

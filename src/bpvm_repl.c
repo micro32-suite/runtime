@@ -32,6 +32,7 @@
 #include "bpvm_mdn_scan.h"  /* V7/H10, el RUN común: el escáner de .mdn */
 #include "aot_registry.h"   /* V7/H10, el RUN común: vaciar y contar el registro AOT */
 #include "bpvm_bmgr_wire.h" /* V7/H10, el board_mgr común: la familia, la vista del ENV y el despachador */
+#include "bpvm_version.h"   /* V9 #907: la versión de BasicPlus de la imagen, en el HELLO */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -1016,7 +1017,14 @@ err:
  *
  * Las capacidades viajan como array JSON ya escrito por la familia: son una
  * lista de constantes, no datos, y montarlas campo a campo aquí sería inventar
- * un mecanismo para lo que ya es un literal. */
+ * un mecanismo para lo que ya es un literal.
+ *
+ * Y `version` (V9 #907), la de BasicPlus con que se compiló la imagen: del común,
+ * así que ninguna familia puede olvidarla. `serverBuild` es una fecha y la ABI del
+ * INFO no cambia en cada versión; con ninguna de las dos se sabía si la imagen es
+ * la de la instalación del PC. Una imagen sin este campo es anterior a la 8.5. */
+static const char s_version[] = BPVM_VERSION_ROTULO BPVM_VERSION;
+
 static void repl_hello(long id) {
     char buf[384];
     int off = wire_v1_msg_begin(buf, sizeof buf, 0, "HELLO_REPLY", id);
@@ -1028,6 +1036,9 @@ static void repl_hello(long id) {
     if (off < 0) goto err;
     off = wire_v1_field_string(buf, sizeof buf, (size_t) off, "serverBuild",
                                s_ops->server_build ? s_ops->server_build : "");
+    if (off < 0) goto err;
+    off = wire_v1_field_string(buf, sizeof buf, (size_t) off, "version",
+                               s_version + sizeof BPVM_VERSION_ROTULO - 1);
     if (off < 0) goto err;
     /* V7/H9 (2-oct) — el sello de la IMAGEN, si la familia lo da (ver bpvm_repl.h): ocho cifras hexadecimales. */
     if (s_ops->image_crc) {

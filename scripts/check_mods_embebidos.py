@@ -15,6 +15,10 @@ Y las IMÁGENES ya construidas (V9 #910, 25-nov), con --imagenes <carpeta>: las 
 —dist/firmware no se toca hasta publicar—, y nadie lo dijo: una placa grabada con ellas repone en cada arranque la I2c de
 antes, delante de la del Stdlib.pack, y los programas del H3 no enlazan.
 
+Y LA VERSIÓN (V9 #907, 25-nov): la que dice la imagen en el HELLO (BPVM_VERSION, en include/bpvm_version.h) es la del
+producto, el <version> de toolchain/BpIde/pom.xml —están en dos repositorios, y son la misma—; y con --imagenes, que cada
+imagen lleve esa dentro.
+
     python bpgenvm-c/scripts/check_mods_embebidos.py      # 0: todo igual; 1: alguno distinto (y cómo regenerarlo)
     python bpgenvm-c/scripts/check_mods_embebidos.py --imagenes dist/firmware
 """
@@ -56,8 +60,28 @@ def carga_de(fichero):
     return bytes(out)
 
 
+def version_de_la_vm():
+    """La de include/bpvm_version.h: el rótulo que la lleva delante en la imagen, y el número."""
+    h = open(os.path.join(BPGEN, "include", "bpvm_version.h"), encoding="utf-8").read()
+    return (re.search(r'#define\s+BPVM_VERSION_ROTULO\s+"([^"]+)"', h).group(1),
+            re.search(r'#define\s+BPVM_VERSION\s+"([^"]+)"', h).group(1))
+
+
+def version_del_pom():
+    pom = open(os.path.join(RAIZ, "toolchain", "BpIde", "pom.xml"), encoding="utf-8").read()
+    return re.search(r"<version>([^<]+)</version>", pom).group(1)
+
+
+def version_de_la_imagen(datos, rotulo):
+    """La que lleva dentro ("": ninguna, es anterior a la 8.5). La del .uf2 de la Pico lleva dos firmwares: las dos."""
+    suyas = sorted(set(re.findall(re.escape(rotulo.encode()) + rb"([0-9.]+)\x00", datos)))
+    return " y la ".join(v.decode() for v in suyas)
+
+
 def imagenes(carpeta):
     malas = 0
+    rotulo, _ = version_de_la_vm()
+    la_mia = version_del_pom()
     for f in sorted(os.listdir(carpeta)):
         m = re.match(r"bpvm_(pico|esp32|stm32)\w*\.(uf2|bin)$", f)
         if not m:
@@ -70,11 +94,18 @@ def imagenes(carpeta):
             nombre = os.path.basename(destino)
             if open(os.path.join(STDLIB, nombre), "rb").read() not in datos:
                 faltan.append(nombre)
+        suya = version_de_la_imagen(datos, rotulo)
+        mal = []
+        if suya != la_mia:
+            mal.append(("dice que es la " + suya if suya else "no dice su versión (es anterior a la 8.5)")
+                       + ", y el producto es la " + la_mia)
         if faltan:
+            mal.append("no lleva la de hoy de %s" % ", ".join(faltan))
+        if mal:
             malas += 1
-            print("FALLO %s: no lleva la de hoy de %s" % (f, ", ".join(faltan)))
+            print("FALLO %s: %s" % (f, "; ".join(mal)))
         else:
-            print("ok  %s: sus %d módulos son los de bpstdlib" % (f, len(tabla)))
+            print("ok  %s: la %s, y sus %d módulos son los de bpstdlib" % (f, suya, len(tabla)))
     return 1 if malas else 0
 
 
@@ -82,6 +113,13 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--imagenes":
         return imagenes(sys.argv[2])
     malas = 0
+    vm, producto = version_de_la_vm()[1], version_del_pom()
+    if vm != producto:
+        malas += 1
+        print("FALLO la versión: las imágenes dirían la %s (bpgenvm-c/include/bpvm_version.h) y el producto es la %s"
+              " (toolchain/BpIde/pom.xml)" % (vm, producto))
+    else:
+        print("ok  la versión: la de las imágenes y la del producto, la misma (%s)" % vm)
     for fam, ruta, regen in FAMILIAS:
         if not os.path.exists(ruta):
             print("FALLO %s: no existe %s" % (fam, ruta))

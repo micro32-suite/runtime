@@ -15,7 +15,7 @@
 # HOY lo vigila compat/stdlib_pack.sh; aquí se comprueba por el wire con Core.
 #
 #   python tools/sim_smoke.py
-import json, socket, subprocess, sys, os, time, tempfile, shutil, zlib
+import json, re, socket, subprocess, sys, os, time, tempfile, shutil, zlib
 
 try: sys.stdout.reconfigure(encoding="utf-8")   # consola Windows cp1252 → UTF-8
 except Exception: pass
@@ -232,6 +232,10 @@ def main():
         caps = r.get("capabilities", [])
         check(r.get("type") == "HELLO_REPLY" and "FILES" in caps and "TERMINAL" in caps,
               "HELLO → capabilities con FILES + TERMINAL")
+        # V9 #907: la versión de BasicPlus con que se compiló, la de include/bpvm_version.h
+        with open(os.path.join(ROOT, "include", "bpvm_version.h"), encoding="utf-8") as f:
+            mia = re.search(r'#define\s+BPVM_VERSION\s+"([^"]+)"', f.read()).group(1)
+        check(r.get("version") == mia, "#907: el HELLO dice la versión (%s)" % r.get("version"))
 
         # 2. INFO refleja el silicio que le pedimos por línea de comandos (H10)
         r = w.call("INFO")

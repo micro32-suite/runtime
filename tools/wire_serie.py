@@ -787,8 +787,9 @@ if __name__ == "__main__":
     if h is None:
         print("(sin HELLO_REPLY — la placa no contesta o no es el puerto del wire)")
     elif sys.argv[2] == "info":
-        # 30-sep: el HELLO dice qué firmware es (serverBuild) y qué declara saber hacer (capabilities).
-        print("HELLO: %s %s capabilities=%s" % (h.get("serverName"), h.get("serverBuild"),
-                                                json.dumps(h.get("capabilities"))))
+        # 30-sep: el HELLO dice qué firmware es (serverBuild) y qué declara saber hacer (capabilities); V9 #907: y de qué
+        # versión de BasicPlus (una imagen que no la dice es anterior a la 8.5).
+        print("HELLO: %s %s version=%s capabilities=%s" % (h.get("serverName"), h.get("serverBuild"), h.get("version") or "?",
+                                                           json.dumps(h.get("capabilities"))))
     COMANDOS[sys.argv[2]](w, sys.argv[3:])
     w.close()
