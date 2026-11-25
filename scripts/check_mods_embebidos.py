@@ -10,10 +10,17 @@ placa sin decirlo más que en el log—. Nada lo miraba: los generados cachean p
 QUÉ MIRA. Cada módulo de la tabla de cada generado (`{ "/lib/X.mod", x_mod, sizeof x_mod }`) contra bpstdlib/X.mod,
 byte a byte. Los que no van a /lib (el Hello.mod de muestra de la Pico, en /app) no son de la stdlib: no se miran.
 
+Y las IMÁGENES ya construidas (V9 #910, 25-nov), con --imagenes <carpeta>: las de un paquete, por su nombre
+(bpvm_pico.uf2, bpvm_esp32*_merged.bin, bpvm_stm32_*.bin). El ZIP de prueba de la V8.5 llevaba las nueve de la V8.1
+—dist/firmware no se toca hasta publicar—, y nadie lo dijo: una placa grabada con ellas repone en cada arranque la I2c de
+antes, delante de la del Stdlib.pack, y los programas del H3 no enlazan.
+
     python bpgenvm-c/scripts/check_mods_embebidos.py      # 0: todo igual; 1: alguno distinto (y cómo regenerarlo)
+    python bpgenvm-c/scripts/check_mods_embebidos.py --imagenes dist/firmware
 """
 import os
 import re
+import struct
 import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -36,7 +43,44 @@ def blobs(texto):
     return out
 
 
+def carga_de(fichero):
+    """Los bytes que van a la flash: los de un .uf2, sin sus cabeceras (bloques de 512 con hasta 476 dentro)."""
+    datos = open(fichero, "rb").read()
+    if not fichero.endswith(".uf2"):
+        return datos
+    out = bytearray()
+    for i in range(0, len(datos) - 511, 512):
+        magia, _, _, _, n = struct.unpack_from("<IIIII", datos, i)
+        if magia == 0x0A324655 and n <= 476:
+            out += datos[i + 32:i + 32 + n]
+    return bytes(out)
+
+
+def imagenes(carpeta):
+    malas = 0
+    for f in sorted(os.listdir(carpeta)):
+        m = re.match(r"bpvm_(pico|esp32|stm32)\w*\.(uf2|bin)$", f)
+        if not m:
+            continue
+        ruta = [r for fam, r, _ in FAMILIAS if fam == m.group(1)][0]
+        tabla = TABLA.findall(open(ruta, "r", encoding="utf-8", errors="replace").read())
+        datos = carga_de(os.path.join(carpeta, f))
+        faltan = []
+        for destino, _ in tabla:
+            nombre = os.path.basename(destino)
+            if open(os.path.join(STDLIB, nombre), "rb").read() not in datos:
+                faltan.append(nombre)
+        if faltan:
+            malas += 1
+            print("FALLO %s: no lleva la de hoy de %s" % (f, ", ".join(faltan)))
+        else:
+            print("ok  %s: sus %d módulos son los de bpstdlib" % (f, len(tabla)))
+    return 1 if malas else 0
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--imagenes":
+        return imagenes(sys.argv[2])
     malas = 0
     for fam, ruta, regen in FAMILIAS:
         if not os.path.exists(ruta):

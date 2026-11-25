@@ -92,7 +92,16 @@ static int p4_preparar(char* err, size_t n) {
     return 0;
 }
 
-static int p4_abrir(uint32_t hz, int canales, char* err, size_t n) {
+/* V9 #902 — el códec habla por el bus del táctil y de los programas: con su turno (los datos van por el I2S, sin él). */
+static int turno(char* err, size_t n) {
+    return bpvm_bus_tomar(BPVM_BUS_I2C, s_l.i2c, BPVM_BUS_FIRMWARE, s_l.dir, 0, err, n);
+}
+static void fin_del_turno(int bien) {
+    if (!bien) esp32_i2c_tras_un_no(s_l.i2c);
+    bpvm_bus_dejar(BPVM_BUS_I2C, s_l.i2c);
+}
+
+static int p4_abrir_con_turno(uint32_t hz, int canales, char* err, size_t n) {
     if (!s_codec && p4_preparar(err, n) != 0) return -1;
     esp_codec_dev_sample_info_t si = {
         .bits_per_sample = 16,
@@ -105,15 +114,31 @@ static int p4_abrir(uint32_t hz, int canales, char* err, size_t n) {
     return 0;
 }
 
+static int p4_abrir(uint32_t hz, int canales, char* err, size_t n) {
+    int r;
+    if (turno(err, n) != 0) return -1;
+    r = p4_abrir_con_turno(hz, canales, err, n);
+    fin_del_turno(r == 0);
+    return r;
+}
+
 static int p4_escribir(const int16_t* pcm, uint32_t muestras) {   /* bloquea hasta que entra: el ritmo del sonido */
     return (esp_codec_dev_write(s_codec, (void*) pcm, (int) (muestras * sizeof(int16_t))) == ESP_CODEC_DEV_OK) ? 0 : -1;
 }
 
-static void p4_volumen(int v) { (void) esp_codec_dev_set_out_vol(s_codec, v); }
+static void p4_volumen(int v) {
+    char err[96];
+    int con = turno(err, sizeof err) == 0;
+    int rc = esp_codec_dev_set_out_vol(s_codec, v);
+    if (con) fin_del_turno(rc == ESP_CODEC_DEV_OK);
+}
 
 static void p4_cerrar(int drenar) {
+    char err[96];
+    int con = turno(err, sizeof err) == 0, rc;   /* sin turno también: no puede quedarse encendido */
     (void) drenar;                       /* lo encolado en el I2S son milisegundos */
-    (void) esp_codec_dev_close(s_codec); /* apaga el amplificador y el códec */
+    rc = esp_codec_dev_close(s_codec);   /* apaga el amplificador y el códec */
+    if (con) fin_del_turno(rc == ESP_CODEC_DEV_OK);
 }
 
 static const bpvm_sonido_cintura_t CINTURA_ES8311 = { "es8311", p4_abrir, p4_escribir, p4_volumen, p4_cerrar };
@@ -152,6 +177,7 @@ void p4_sonido_registrar(void) {
         return;
     }
     if (i2c_master_probe(s_bus, (uint16_t) s_l.dir, 100) != ESP_OK) {
+        esp32_i2c_tras_un_no(s_l.i2c);   /* V9 #902 */
         sin_sonido("esta placa no tiene sonido: el codec ES8311 no contesta en el I2C %d (0x%02X)", s_l.i2c, s_l.dir);
         return;
     }

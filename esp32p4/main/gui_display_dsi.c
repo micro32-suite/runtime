@@ -417,11 +417,16 @@ static esp_lcd_touch_handle_t p4_touch_init(void)
      * dirección. */
     vTaskDelay(pdMS_TO_TICKS(200));
 
+    /* V9 #902 — con el turno del bus; y la dirección que no contesta, limpia tras su «no». */
+    const int turno = bpvm_bus_tomar(BPVM_BUS_I2C, TOUCH_I2C_PORT, BPVM_BUS_FIRMWARE, -1, 0, err, sizeof err) == 0;
     esp_lcd_touch_handle_t tp = p4_touch_try(i2c_bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP); /* 0x14 */
     if (!tp) {
         ESP_LOGW(TAG, "GT911 no respondió en 0x14; probando 0x5D...");
+        esp32_i2c_tras_un_no(TOUCH_I2C_PORT);
         tp = p4_touch_try(i2c_bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS);                            /* 0x5D */
+        if (!tp) esp32_i2c_tras_un_no(TOUCH_I2C_PORT);
     }
+    if (turno) bpvm_bus_dejar(BPVM_BUS_I2C, TOUCH_I2C_PORT);
     if (!tp) {
         ESP_LOGE(TAG, "GT911 no responde en 0x14 ni 0x5D (revisar FPC/cableado del táctil)");
         (void) bpvm_i2c_soltar(TOUCH_I2C_PORT, BPVM_BUS_FIRMWARE, err, sizeof err);   /* V7 #669: sin táctil, no lo usa */
@@ -526,10 +531,20 @@ static void pant_flush(int x1, int y1, int x2, int y2, const uint8_t *px)
 
 static int pant_touch(int *x, int *y)
 {
+    static int s_ux, s_uy, s_up;   /* lo último leído: si el bus está tomado, se repite (que no se suelte un arrastre) */
     if (s_tp == NULL) return 0;
     uint16_t tx = 0, ty = 0;
     uint8_t  cnt = 0;
-    esp_lcd_touch_read_data(s_tp);
+    char err[96];
+    /* V9 #902 — con el TURNO del bus, que es de la placa y lo usan los programas y el códec. */
+    if (bpvm_bus_tomar(BPVM_BUS_I2C, TOUCH_I2C_PORT, BPVM_BUS_FIRMWARE, -1, 20, err, sizeof err) != 0) {
+        *x = s_ux;
+        *y = s_uy;
+        return s_up;
+    }
+    if (esp_lcd_touch_read_data(s_tp) != ESP_OK) esp32_i2c_tras_un_no(TOUCH_I2C_PORT);
+    bpvm_bus_dejar(BPVM_BUS_I2C, TOUCH_I2C_PORT);
+    s_up = 0;
     bool pulsado = esp_lcd_touch_get_coordinates(s_tp, &tx, &ty, NULL, &cnt, 1);
     if (!pulsado || cnt == 0) return 0;
     /* El punto: indev_pointer_proc de lv_indev.c —del panel a 0° a la orientación actual—. */
@@ -537,8 +552,9 @@ static int pant_touch(int *x, int *y)
     const int32_t W = s_cfg->hres, H = s_cfg->vres;
     if (s_pant_rot == 180 || s_pant_rot == 270) { px = W - px - 1; py = H - py - 1; }
     if (s_pant_rot == 90  || s_pant_rot == 270) { int32_t t = py; py = px; px = H - t - 1; }
-    *x = (int) px;
-    *y = (int) py;
+    *x = s_ux = (int) px;
+    *y = s_uy = (int) py;
+    s_up = 1;
     return 1;
 }
 

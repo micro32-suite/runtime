@@ -32,6 +32,8 @@
 #include "esp_memory_utils.h"       /* V8 #818: esp_ptr_external_ram, el búfer que va por DMA desde la PSRAM */
 #include "soc/soc_caps.h"           /* V8 #818: SOC_PSRAM_DMA_CAPABLE */
 #include "driver/i2c_master.h"
+#include "hal/i2c_ll.h"             /* V9 #902: lo que deja pendiente una operación del I2C que nadie contesta */
+#include "esp_rom_sys.h"            /* V9 #902: esp_rom_delay_us */
 #include "driver/ledc.h"            /* H14: backend PWM */
 #include "esp_adc/adc_oneshot.h"    /* H14: backend ADC */
 /* #465 — el PCNT NO existe en todas las familias ESP32: el C3 no lo tiene
@@ -735,6 +737,24 @@ i2c_master_bus_handle_t esp32_i2c_bus_handle(int bus) {
     return (bus >= 0 && bus <= 1 && s_i2c_ready[bus]) ? s_i2c_bus[bus] : NULL;
 }
 
+/* V9 #902 — TRAS UN «NO», LO PENDIENTE. Una operación que nadie contesta acaba en su STOP, y el IDF (6.1) vuelve en
+ * cuanto el bus queda libre: ni espera la interrupción de ese STOP —se levanta un poco después— ni la limpia. Se queda
+ * pendiente con las interrupciones del I2C ya quitadas y, al ponerlas la SIGUIENTE operación, salta en el acto; con dos
+ * núcleos, si el manejador corre en el otro, llega después de que el IDF vacíe su cola, y la operación nueva la toma por
+ * SU final. Se da por hecha sin estarlo: un sondeo decía que sí a una dirección vacía (10 de 400, en la P4), y una
+ * lectura volvía al instante; al acabar de verdad, el manejador escribía lo leído en la pila de quien ya se había ido, y
+ * la placa se reiniciaba. El IDF no se toca: se espera a que acabe el STOP (y el tiempo de un bit, el de su interrupción)
+ * y se limpia lo pendiente. Con el turno del bus tomado, que es cuando nadie está en medio de otra. */
+void esp32_i2c_tras_un_no(int bus) {
+    i2c_dev_t* hw;
+    int i;
+    if (bus < 0 || bus > 1 || !s_i2c_ready[bus]) return;
+    hw = I2C_LL_GET_HW(bus);
+    for (i = 0; i < 100 && i2c_ll_is_bus_busy(hw); i++) esp_rom_delay_us(10);
+    esp_rom_delay_us(1000000u / s_i2c_baud[bus] + 5u);
+    i2c_ll_clear_intr_mask(hw, I2C_LL_MASTER_EVENT_INTR);
+}
+
 static void esp32_i2c_cerrar(int bus) {
     if (bus < 0 || bus > 1 || !s_i2c_ready[bus]) return;
     i2c_del_master_bus(s_i2c_bus[bus]);
@@ -758,6 +778,7 @@ static int esp32_i2c_xfer(int bus, int addr, const uint8_t* tx, size_t txn,
     else if (tx)   e = i2c_master_transmit(dev, tx, txn, ESP32_I2C_TIMEOUT_MS);
     else           e = i2c_master_receive(dev, rx, rxn, ESP32_I2C_TIMEOUT_MS);
     i2c_master_bus_rm_device(dev);
+    if (e != ESP_OK) esp32_i2c_tras_un_no(bus);   /* V9 #902 */
     return (e == ESP_OK) ? (int) (rx ? rxn : txn) : -1;
 }
 
@@ -816,14 +837,18 @@ static int esp32_i2c_transaccion(int bus, int addr, const bpvm_i2c_msg_t* m, int
     if (i2c_master_bus_add_device(s_i2c_bus[bus], &dcfg, &dev) != ESP_OK) return -1;
     e = i2c_master_execute_defined_operations(dev, op, (size_t) k, ESP32_I2C_TIMEOUT_MS);
     i2c_master_bus_rm_device(dev);
+    if (e != ESP_OK) esp32_i2c_tras_un_no(bus);   /* V9 #902 */
     return (e == ESP_OK) ? 0 : -1;
 }
 
 /* V9 #888 — el SONDEO (0 bytes): el IDF rechaza una escritura vacía (ESP_ERR_INVALID_ARG: -1 con el
  * dispositivo ahí y todo) y para esto trae su función: START, la dirección en escritura y STOP. */
 static int esp32_i2c_sondeo(int bus, int addr) {
+    esp_err_t e;
     if (bus < 0 || bus > 1 || !s_i2c_ready[bus]) return -1;
-    return i2c_master_probe(s_i2c_bus[bus], (uint16_t) addr, ESP32_I2C_TIMEOUT_MS) == ESP_OK ? 0 : -1;
+    e = i2c_master_probe(s_i2c_bus[bus], (uint16_t) addr, ESP32_I2C_TIMEOUT_MS);
+    if (e != ESP_OK) esp32_i2c_tras_un_no(bus);   /* V9 #902 */
+    return e == ESP_OK ? 0 : -1;
 }
 
 static const bpvm_i2c_backend_t s_esp32_i2c_backend = {

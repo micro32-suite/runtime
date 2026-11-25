@@ -35,6 +35,11 @@ float esp32_temp_c(void);
  * transacciones de todos—. Es un i2c_master_bus_handle_t (declarado así para no arrastrar driver/i2c_master.h). */
 struct i2c_master_bus_t* esp32_i2c_bus_handle(int bus);
 
+/* V9 #902 — tras una operación del IDF que nadie contestó en ese bus: limpia lo que deja pendiente, que si no la
+ * siguiente da por hecha sin estarlo (gpio_esp32.c). Quien habla por el bus del IDF —el táctil y el códec de la P4—, con
+ * el turno tomado (bpvm_bus_tomar), y esto si falla. */
+void esp32_i2c_tras_un_no(int bus);
+
 #ifdef __cplusplus
 }
 #endif
