@@ -34,6 +34,7 @@
 #include "bpvm_pwm.h"
 #include "bpvm_pulse.h"
 
+#include "i2c_timing.h"   /* V9 #885: el registro de tiempos del I2C para una velocidad */
 #include "main.h"   /* HAL + CMSIS (GPIOA.., UID_BASE, SystemCoreClock) */
 #include "board.h"  /* BOARD_HAS_ADC_TEMP y demás capacidades de placa */
 #if defined(BOARD_HAS_ADC_TEMP)
@@ -733,7 +734,7 @@ static const bpvm_uart_backend_t s_uart_backend = {
 
 /* ===================== I2C (H15.2) =====================================
  * Backend I2C sobre la HAL. Igual que SPI/UART (v3 auto-config): handles
- * propios; el constructor activa periferico + clock + pines (100 kHz, 7-bit),
+ * propios; el constructor activa periferico + clock + pines (7-bit),
  * SIN CubeMX. bus N -> I2Cn (el chip decide cuantas, via #ifdef; U575=1..4,
  * U5G9=1..6). En el U5 TODAS las instancias I2C usan AF4.
  *
@@ -747,8 +748,8 @@ static const bpvm_uart_backend_t s_uart_backend = {
  * Direccion: el contrato del backend usa addr de 7 bits (igual que el SDK
  * del Pico); la HAL de ST la quiere desplazada a 8 bits -> addr << 1.
  *
- * Baud: MVP usa el Timing de CubeMX (100 kHz). Cambiarlo exige recalcular
- * el registro TIMINGR (no trivial); 100 kHz cubre el BMP280 y casi todo.
+ * La velocidad, la que se pide (V9 #885): el TIMINGR sale de i2c_timing.h. Hasta
+ * entonces iba fijo a 100 kHz, se pidiera lo que se pidiera.
  */
 /* v3 "lo correcto": handles PROPIOS; init completo en el constructor, sin
  * MX_I2Cn_Init de CubeMX -> los pines no se reservan en el boot. bus N -> I2Cn.
@@ -799,7 +800,6 @@ static void cfg_af_pin_od(int pin, uint8_t af) {
 static void stm32_i2c_init_impl(int bus, int sda, int scl, int baudrate) {
     I2C_HandleTypeDef* h = i2c_handle(bus);
     if (!h) return;
-    (void) baudrate;   /* MVP: 100 kHz fijo (TIMINGR de abajo) -- ver cabecera */
     I2C_TypeDef* inst;
     switch (bus) {                                 /* instancia + clock (antes MspInit de CubeMX) */
         case 1: inst = I2C1; __HAL_RCC_I2C1_CLK_ENABLE(); break;
@@ -818,11 +818,11 @@ static void stm32_i2c_init_impl(int bus, int sda, int scl, int baudrate) {
 #endif
         default: return;
     }
-    /* init COMPLETO (antes CubeMX). TIMINGR = 100 kHz @ kernel 160 MHz; CubeMX usa
-     * el mismo valor en I2C1-4 (PCLK1=PCLK3, todos los APB /1). I2C5/6 (solo U5G9)
-     * asumen igual kernel clock -> verificar en placa si se usan. */
+    /* init COMPLETO (antes CubeMX). El reloj del I2C3 es el PCLK3; el de los demas, el PCLK1
+     * (los dos a 160 MHz: todos los APB, /1). I2C5/6 (solo U5G9) asumen el PCLK1 -> verificar
+     * en placa si se usan. */
     h->Instance              = inst;
-    h->Init.Timing           = 0x30909DEC;
+    h->Init.Timing           = stm32_i2c_timing((bus == 3) ? HAL_RCC_GetPCLK3Freq() : HAL_RCC_GetPCLK1Freq(), baudrate);
     h->Init.OwnAddress1      = 0;
     h->Init.AddressingMode   = I2C_ADDRESSINGMODE_7BIT;
     h->Init.DualAddressMode  = I2C_DUALADDRESS_DISABLE;
@@ -833,6 +833,8 @@ static void stm32_i2c_init_impl(int bus, int sda, int scl, int baudrate) {
     HAL_I2C_Init(h);
     HAL_I2CEx_ConfigAnalogFilter(h, I2C_ANALOGFILTER_ENABLE);
     HAL_I2CEx_ConfigDigitalFilter(h, 0);
+    /* a mas de 400 kHz (Fast-mode Plus), con la fuerza que pide la norma */
+    HAL_I2CEx_ConfigFastModePlus(h, (baudrate > 400000) ? I2C_FASTMODEPLUS_ENABLE : I2C_FASTMODEPLUS_DISABLE);
     /* pines del usuario: OPEN-DRAIN, AF4 (toda instancia I2C en el U5) */
     cfg_af_pin_od(sda, GPIO_AF4_I2C1);
     cfg_af_pin_od(scl, GPIO_AF4_I2C1);
@@ -857,9 +859,7 @@ static int stm32_i2c_read_impl(int bus, int addr, uint8_t* data, size_t n) {
     return (st == HAL_OK) ? (int) n : -1;
 }
 
-/* V7/H6.c G4.a1 — abrir UNA vez y cerrar (ver el SPI). ⚠️ La velocidad sigue fija
- * en 100 kHz (el TIMINGR de init_impl): un `i2cN=…,khz:400` en esta familia hoy
- * va a 100. Es la deuda de antes, no de esto. */
+/* V7/H6.c G4.a1 — abrir UNA vez y cerrar (ver el SPI). */
 static int s_i2c_abierto[7];
 static int stm32_i2c_abrir(int bus, int sda, int scl, int baudrate) {
     if (!i2c_handle(bus)) return -1;

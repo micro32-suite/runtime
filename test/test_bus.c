@@ -24,6 +24,7 @@
 #include "bpvm_machine.h"
 #include "bpvm_platform.h"   /* G4.a3: un turno que dura */
 #include "bpvm.h"            /* G4.a3: bpvm_diag_set_sink */
+#include "../stm32/port/i2c_timing.h"   /* V9 #885: el registro de tiempos de la STM32, que es puro */
 
 #include <stdio.h>
 #include <string.h>
@@ -298,8 +299,36 @@ static void g4a3(void) {
     bpvm_diag_set_sink(0);
 }
 
+/* ── V9 #885: el TIMINGR de la STM32, contra lo que pide la norma del I2C para cada modo ── */
+static int tiempos_ok(uint32_t f, int baud, uint32_t bajo_min, uint32_t alto_min, uint32_t su_min) {
+    uint32_t r = stm32_i2c_timing(f, baud);
+    double t = ((r >> 28) + 1) * 1e9 / f;                       /* ns */
+    double bajo = ((r & 0xFF) + 1) * t, alto = (((r >> 8) & 0xFF) + 1) * t, su = (((r >> 20) & 0xF) + 1) * t;
+    double hd = ((r >> 16) & 0xF) * t, fijo = 100.0 + 4e9 / f, periodo = bajo + alto + fijo;
+    printf("        %d Hz con %lu MHz: 0x%08lX: bajo %.0f, alto %.0f, dato %.0f y %.0f ns; como mucho %.0f kHz\n", baud,
+           (unsigned long) (f / 1000000u), (unsigned long) r, bajo, alto, su, hd, 1e6 / periodo);
+    return periodo >= 1e9 / baud - 0.5 && periodo <= 1e9 / baud * 1.06 && bajo >= bajo_min && alto >= alto_min
+        && su >= su_min && hd + su <= bajo;
+}
+static void tiempos_i2c(void) {
+    printf("== V9 #885: el registro de tiempos del I2C de la STM32 ==\n");
+    CHECK(stm32_i2c_timing(160000000u, 100000) == 0x30909DECu, "100 kHz a 160 MHz: bit a bit, el de antes (CubeMX)");
+    CHECK(stm32_i2c_timing(160000000u, 400000) == 0x30FA2538u, "400 kHz a 160 MHz");
+    CHECK(tiempos_ok(160000000u, 100000, 4700, 3900, 250), "  100 kHz: bajo >= 4,7 us, alto >= 3,9 y el dato 250 ns antes");
+    CHECK(tiempos_ok(160000000u, 50000, 4700, 4000, 250), "  50 kHz");
+    CHECK(tiempos_ok(160000000u, 250000, 1300, 600, 400), "  250 kHz");
+    CHECK(tiempos_ok(160000000u, 400000, 1300, 600, 400), "  400 kHz: bajo >= 1,3 us, alto >= 0,6 y el dato 400 ns antes (100 y la subida)");
+    CHECK(tiempos_ok(160000000u, 1000000, 500, 260, 170), "  1 MHz: bajo >= 0,5 us, alto >= 0,26 y el dato 170 ns antes");
+    CHECK(tiempos_ok(48000000u, 400000, 1300, 600, 400), "  con otro reloj (48 MHz, 400 kHz)");
+    CHECK(stm32_i2c_timing(160000000u, 3000000) == stm32_i2c_timing(160000000u, 1000000), "mas de 1 MHz es 1 MHz");
+    CHECK(stm32_i2c_timing(160000000u, 0) == stm32_i2c_timing(160000000u, 100000), "ninguna, 100 kHz");
+    CHECK((stm32_i2c_timing(160000000u, 1000) & 0xFFFFu) == 0xFFFFu && (stm32_i2c_timing(160000000u, 1000) >> 28) == 15u,
+          "mas lenta de lo que cabe (1 kHz): la mas lenta que cabe");
+}
+
 int main(void) {
     int i, p[3];
+    tiempos_i2c();
     for (i = 0; i < 40; i++) s_pin[i] = BPVM_PIN_DIGITAL;
     memset(&s_caps, 0, sizeof s_caps);
     s_caps.micro = "micro de prueba";
