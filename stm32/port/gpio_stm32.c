@@ -186,10 +186,21 @@ static const bpvm_gpio_backend_t s_gpio_backend = {
  * ANALOG los 24 del mapa del ADC (s_adc_mapa, leído de las hojas de datos el 26-sep: el resto de #469) y, sin
  * máscara, los del cable del IDE (#574);
  * las instancias de UART/I2C/SPI, las mismas que aceptan los backends. El
- * registro de PAQUETE (LQFP64/100/144…) y la máscara de pines bondeados por
- * paquete son el siguiente paso (V7_IDEAS §H4.2b): hoy `paquete` dice el
- * proyecto. */
+ * registro de PAQUETE (LQFP64/100/144…) es el siguiente paso (V7_IDEAS §H4.2b):
+ * hoy `paquete` dice el proyecto. */
 static uint16_t s_caps_pin[STM32_PIN_COUNT];
+/* V9 #894 — los pines que saca el ENCAPSULADO, por puerto (A..H): el silicio tiene más, y hasta hoy se daban por buenos
+ * los 128. De los datos abiertos de ST (STM32_open_pin_data, mcu/STM32U5G9ZJTxQ.xml y mcu/STM32U575ZITxQ.xml): las dos,
+ * LQFP144 de las «Q», con la fuente conmutada en pines que en la otra son GPIO (PB12, PC4, PC5, PG11…). Los PI0-PI3 de
+ * la U5G9 no están: la numeración acaba en el puerto H. */
+#if defined(STM32U5G9xx)
+static const uint16_t s_encapsulado[STM32_GPIO_PORTS] =
+    { 0xFFFFu, 0xEFFFu, 0xFFCFu, 0xFFFFu, 0xFFFDu, 0x0007u, 0xF603u, 0xFE0Bu };   /* la DK2: STM32U5G9ZJTxQ */
+#else
+static const uint16_t s_encapsulado[STM32_GPIO_PORTS] =
+    { 0xFFFFu, 0xEFFFu, 0xFFCFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xF7FFu, 0x000Bu };   /* la Nucleo: STM32U575ZITxQ */
+#endif
+static int en_el_encapsulado(int pin) { return (s_encapsulado[pin >> 4] >> (pin & 0x0F)) & 1; }
 static int8_t   s_caps_adc_u[STM32_PIN_COUNT];
 static int8_t   s_caps_adc_c[STM32_PIN_COUNT];
 static const uint8_t s_caps_uart[] = { 2, 3, 4,
@@ -1108,19 +1119,24 @@ static const struct { uint8_t pin; int8_t unidad; int8_t canal; } s_adc_mapa[] =
 };
 static uint8_t s_caps_sis[STM32_PIN_COUNT];   /* #574: los pines del cable del IDE */
 
+static void stm32_caps_pulsos(void);   /* #895: def. tras s_pulse_map */
+
 static void stm32_caps_init(void) {
     for (int p = 0; p < STM32_PIN_COUNT; p++) {
-        s_caps_pin[p] = BPVM_PIN_DIGITAL | BPVM_PIN_OPEN_DRAIN;
+        s_caps_pin[p] = en_el_encapsulado(p) ? (BPVM_PIN_DIGITAL | BPVM_PIN_OPEN_DRAIN) : 0;   /* #894 */
         s_caps_adc_u[p] = -1; s_caps_adc_c[p] = -1;
         s_caps_sis[p] = 0;
     }
     for (int i = 0; i < PWM_SLICE_N; i++)
-        if (s_pwm_map[i].pin >= 0 && s_pwm_map[i].pin < STM32_PIN_COUNT) s_caps_pin[s_pwm_map[i].pin] |= BPVM_PIN_PWM;
+        if (s_pwm_map[i].pin >= 0 && s_pwm_map[i].pin < STM32_PIN_COUNT && en_el_encapsulado(s_pwm_map[i].pin))
+            s_caps_pin[s_pwm_map[i].pin] |= BPVM_PIN_PWM;
     for (unsigned i = 0; i < sizeof s_adc_mapa / sizeof s_adc_mapa[0]; i++) {
+        if (!en_el_encapsulado(s_adc_mapa[i].pin)) continue;   /* #894 */
         s_caps_pin[s_adc_mapa[i].pin] |= BPVM_PIN_ANALOG;
         s_caps_adc_u[s_adc_mapa[i].pin] = s_adc_mapa[i].unidad;
         s_caps_adc_c[s_adc_mapa[i].pin] = s_adc_mapa[i].canal;
     }
+    stm32_caps_pulsos();
     /* #574 (Eduardo, 26-sep: «los pines del wire también») — el cable del IDE es el USART1 del VCP en las dos placas,
      * PA9 (TX) y PA10 (RX): para el programa no están. La flash es interna: no ocupa pines. */
     s_caps_pin[0x09] = 0; s_caps_sis[0x09] = BPVM_PIN_SIS_WIRE;
@@ -1275,6 +1291,13 @@ static const pulse_map_t s_pulse_map[] = {
 #endif
 };
 #define PULSE_N    ((int)(sizeof(s_pulse_map) / sizeof(s_pulse_map[0])))
+
+/* V9 #895 — el pin del contador, en la tabla: sin la marca, desde V7 (la tabla de capacidades) Pulse.Counter decía «no
+ * tiene contador de pulsos» en las dos placas, con el contador hecho. */
+static void stm32_caps_pulsos(void) {
+    for (int i = 0; i < PULSE_N; i++)
+        if (en_el_encapsulado(s_pulse_map[i].pin)) s_caps_pin[s_pulse_map[i].pin] |= BPVM_PIN_PULSE;
+}
 
 static TIM_HandleTypeDef s_pulse_htim[PULSE_N];
 static int               s_pulse_on[PULSE_N];
