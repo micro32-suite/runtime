@@ -530,7 +530,7 @@ static int main_real(int argc, char** argv) {
     fflush(stdout);
     {
         const char* le = bpvm_link_error(vm);   /* paso 4 — detalle de lib/símbolo no resuelto */
-        if (le[0]) printf("=== ERROR DE LINK: %s ===" BPVM_EOL, le);
+        if (le[0]) fprintf(stderr, "=== ERROR DE LINK: %s ===\n", le);   /* V9 #855: no es del programa */
         /* Detalle del RuntimeError no atrapado (en vez del status genérico). */
         const char* re = bpvm_runtime_error(vm);
         /* #481 - A STDERR, no a stdout. Esto no lo imprime el PROGRAMA: lo imprime
