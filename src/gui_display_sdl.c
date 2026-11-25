@@ -14,7 +14,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 #include "bpvm_alloc.h"   /* #339: reservas del nucleo con guardian */
-#include "bpvm_out.h"     /* V8 #755: BPVM_EOL, el salto de la consola del PC */
+#include "bpvm.h"         /* V9 #900: bpvm_diag. En la salida estándar, sólo lo que imprime el programa (#855) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,7 +194,7 @@ static void script_load(void) {
     const char* path = getenv("BPVM_GUI_SCRIPT");
     if (!path || !*path) return;
     FILE* f = fopen(path, "rb");
-    if (!f) { printf("[gui] guion: no se puede abrir %s" BPVM_EOL, path); fflush(stdout); return; }
+    if (!f) { bpvm_diag("[gui] guion: no se puede abrir %s", path); return; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     if (n <= 0) { fclose(f); return; }
     /* #814: el guion es de la ventana, no del programa (dura lo que ella): memoria de la plataforma. Con la del programa,
@@ -217,8 +217,7 @@ static void script_load(void) {
         while (L && (line[L-1] == '\r' || line[L-1] == ' ')) line[--L] = '\0';
         if (L && line[0] != '#') g_script[g_script_n++] = line;
     }
-    printf("[gui] guion %s: %d comandos" BPVM_EOL, path, g_script_n);
-    fflush(stdout);
+    bpvm_diag("[gui] guion %s: %d comandos", path, g_script_n);
 }
 
 /* Un paso del guion por pump. Respeta el gate (waits y el soltar del clic). */
@@ -238,37 +237,37 @@ static void script_step(void) {
                                                 * LVGL lee el indev en cada
                                                 * lv_timer_handler, y press+release
                                                 * en la misma pasada se pierde. */
-        printf("[gui] guion: click %d,%d" BPVM_EOL, x, y); fflush(stdout);
+        bpvm_diag("[gui] guion: click %d,%d", x, y);
     } else if (strncmp(line, "teclea ", 7) == 0) {   /* V8/H2, paso 2 */
         guion_teclea(line + 7);
-        printf("[gui] guion: teclea '%s'" BPVM_EOL, line + 7); fflush(stdout);
+        bpvm_diag("[gui] guion: teclea '%s'", line + 7);
     } else if (sscanf(line, "tecla %d", &x) == 1) {
         guion_tecla(x, 0, NULL);
-        printf("[gui] guion: tecla %d" BPVM_EOL, x); fflush(stdout);
+        bpvm_diag("[gui] guion: tecla %d", x);
     } else if (sscanf(line, "mueve %d %d", &x, &y) == 2) {   /* V8/H2, paso 3: el ratón */
         guion_raton(SDL_MOUSEMOTION, x, y, 0);
-        printf("[gui] guion: mueve %d,%d" BPVM_EOL, x, y); fflush(stdout);
+        bpvm_diag("[gui] guion: mueve %d,%d", x, y);
     } else if (strncmp(line, "pulsa ", 6) == 0 || strncmp(line, "suelta ", 7) == 0) {
         int pulsa = line[0] == 'p', b = SDL_BUTTON_LEFT;
         int n = sscanf(line + (pulsa ? 6 : 7), "%d %d %d", &x, &y, &b);
         if (n < 2 || b < 1 || b > 5) {
-            printf("[gui] guion: comando no reconocido: '%s'" BPVM_EOL, line); fflush(stdout);
+            bpvm_diag("[gui] guion: comando no reconocido: '%s'", line);
         } else {
             guion_raton(SDL_MOUSEMOTION, x, y, 0);   /* llegar ahí, con los botones de antes */
             if (pulsa) g_guion_botones |= SDL_BUTTON((uint32_t) b);
             else       g_guion_botones &= ~SDL_BUTTON((uint32_t) b);
             guion_raton(pulsa ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP, x, y, b);
-            printf("[gui] guion: %s %d,%d (%d)" BPVM_EOL, pulsa ? "pulsa" : "suelta", x, y, b); fflush(stdout);
+            bpvm_diag("[gui] guion: %s %d,%d (%d)", pulsa ? "pulsa" : "suelta", x, y, b);
         }
     } else if (sscanf(line, "rueda %d", &x) == 1) {
         guion_raton(SDL_MOUSEWHEEL, 0, 0, x);
-        printf("[gui] guion: rueda %d" BPVM_EOL, x); fflush(stdout);
+        bpvm_diag("[gui] guion: rueda %d", x);
     } else if (strcmp(line, "shot") == 0) {
         g_shot_requested = 1;
     } else if (strcmp(line, "quit") == 0) {
         g_window_closed = 1;
     } else {
-        printf("[gui] guion: comando no reconocido: '%s'" BPVM_EOL, line); fflush(stdout);
+        bpvm_diag("[gui] guion: comando no reconocido: '%s'", line);
     }
 }
 
@@ -526,7 +525,7 @@ static void compone_capa(lv_draw_buf_t* snap, lv_obj_t* capa) {
 /* Snapshot de la pantalla activa → PNG numerado en el cwd. Lo llama el pump. */
 static void bpvm_gui_take_screenshot(void) {
     lv_draw_buf_t* snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
-    if (!snap) { printf("[gui] captura: lv_snapshot_take fallo" BPVM_EOL); fflush(stdout); return; }
+    if (!snap) { bpvm_diag("[gui] captura: lv_snapshot_take fallo"); return; }
     compone_capa(snap, lv_layer_top());   /* V8/H2, paso 4: y lo de encima (un Msgbox, la flecha del ratón) */
     compone_capa(snap, lv_layer_sys());
     static int n = 0;
@@ -534,10 +533,9 @@ static void bpvm_gui_take_screenshot(void) {
     snprintf(path, sizeof(path), "bp_shot_%04d.png", ++n);
     int rc = write_png24(path, snap->data, (int) snap->header.w, (int) snap->header.h,
                          (int) snap->header.stride);
-    if (rc == 0) printf("[gui] captura guardada: %s (%dx%d)" BPVM_EOL, path,
-                        (int) snap->header.w, (int) snap->header.h);
-    else         printf("[gui] captura: error escribiendo %s" BPVM_EOL, path);
-    fflush(stdout);
+    if (rc == 0) bpvm_diag("[gui] captura guardada: %s (%dx%d)", path,
+                           (int) snap->header.w, (int) snap->header.h);
+    else         bpvm_diag("[gui] captura: error escribiendo %s", path);
     lv_draw_buf_destroy(snap);
 }
 
@@ -577,12 +575,11 @@ static void disp_init_headless(int w, int h) {
     size_t bytes = (size_t) w * 10u * 4u;   /* ARGB8888, el formato por defecto */
     bpvm_free(buf);
     buf = (uint8_t*) bpvm_malloc_os(bytes);
-    if (!buf) { printf("[gui] headless: sin memoria para el buffer de dibujo" BPVM_EOL); return; }
+    if (!buf) { bpvm_diag("[gui] headless: sin memoria para el buffer de dibujo"); return; }
     lv_display_set_flush_cb(d, headless_flush);
     lv_display_set_buffers(d, buf, NULL, (uint32_t) bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     g_window_closed = 1;            /* no hay ventana que cerrar: "cerrada" desde el minuto 0 */
-    printf("[gui] sin pantalla (%dx%d fuera de pantalla)" BPVM_EOL, w, h);
-    fflush(stdout);
+    bpvm_diag("[gui] sin pantalla (%dx%d fuera de pantalla)", w, h);
 }
 
 /* #322 — el título por defecto de LVGL es "LVGL Simulator": nombra la librería
@@ -625,14 +622,13 @@ void bpvm_gui_disp_init(int w, int h) {
     SDL_Renderer* r = (SDL_Renderer*) lv_sdl_window_get_renderer(d);
     SDL_Window* win = r ? SDL_RenderGetWindow(r) : NULL;
     if (win) g_win_id = SDL_GetWindowID(win);
-    else { printf("[gui] aviso: sin windowID → los clics del guión no llegarán" BPVM_EOL); fflush(stdout); }
+    else { bpvm_diag("[gui] aviso: sin windowID → los clics del guión no llegarán"); }
 }
 
 uint32_t bpvm_gui_disp_pump(void) {
     if (g_hilo_ventana != 0 && SDL_ThreadID() != g_hilo_ventana && g_bombeos_ajenos++ == 0) {
-        printf("[gui] AVISO: la ventana, bombeada desde OTRO hilo que el que la creo (no debe pasar: con dos runs, "
-               "la GUI es del run 0)\n");
-        fflush(stdout);
+        bpvm_diag("[gui] AVISO: la ventana, bombeada desde OTRO hilo que el que la creo (no debe pasar: con dos runs, "
+                  "la GUI es del run 0)");
     }
     uint32_t idle_ms = lv_timer_handler();
     /* BPVM_GUI_SHOT_MS: se lee en el primer pump (aquí SDL ya está arrancado, así
@@ -646,9 +642,8 @@ uint32_t bpvm_gui_disp_pump(void) {
             g_shot_after_ms = atoi(e);
             if (g_shot_after_ms < 0) g_shot_after_ms = 0;
             g_shot_deadline = SDL_GetTicks() + (uint32_t) g_shot_after_ms;
-            printf("[gui] BPVM_GUI_SHOT_MS=%d → captura automática y cierre" BPVM_EOL,
+            bpvm_diag("[gui] BPVM_GUI_SHOT_MS=%d → captura automática y cierre",
                    g_shot_after_ms);
-            fflush(stdout);
         }
     }
     if (g_shot_after_ms >= 0 && SDL_GetTicks() >= g_shot_deadline) {
@@ -673,8 +668,7 @@ uint32_t bpvm_gui_disp_pump(void) {
         if (g_shot_env_read && getenv("BPVM_GUI_SHOT_MS")) g_window_closed = 1;
     }
     if (g_window_closed && g_exit_on_close && !g_headless) {
-        printf("[gui] ventana cerrada: el micro simulado termina (en el IDE, pulsa Arrancar para otro)" BPVM_EOL);
-        fflush(stdout);
+        bpvm_diag("[gui] ventana cerrada: el micro simulado termina (en el IDE, pulsa Arrancar para otro)");
         exit(0);
     }
     /* #462 - antes aqui habia un SDL_Delay(16) INCONDICIONAL, que ademas tiraba

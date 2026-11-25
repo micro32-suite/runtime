@@ -205,7 +205,9 @@ bpvm_status_t bpvm_load_mod_stream(bpvm_t* vm, bpvm_read_at_fn rd, void* user,
  *
  * Estado de la fuente: guarda la ruta, porque el callback de lectura la
  * necesita en cada trozo. Tiene que seguir VIVO mientras se use la fuente. */
-#define BPVM_PACK_FS_PATH_MAX 128
+#ifndef BPVM_PACK_FS_PATH_MAX
+#define BPVM_PACK_FS_PATH_MAX 128   /* V9 #900: en el PC, 1024 (Makefile): una ruta de Windows, entera */
+#endif
 typedef struct { char path[BPVM_PACK_FS_PATH_MAX]; } bpvm_pack_fs_t;
 
 /* Abre un pack del FS como fuente de lectura. 0 = OK; -1 = no está, está

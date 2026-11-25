@@ -9,6 +9,8 @@
 CC      ?= gcc
 CFLAGS  ?= -std=c99 -Wall -Wextra -Wpedantic -O2 -g
 CFLAGS  += -Iinclude
+# V9 #900 — la ruta de un pack que se ejecuta, en el PC (en una placa, 128: bpvm.h)
+CFLAGS  += -DBPVM_PACK_FS_PATH_MAX=1024
 # #472 — el host es el UNICO build con varios workers, asi que es el unico que
 # necesita TLS para el fault-slot del AOT. Se declara por CAPACIDAD y aqui,
 # no por familia dentro del .c: asi una familia nueva que no defina nada cae
