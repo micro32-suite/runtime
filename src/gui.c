@@ -316,6 +316,19 @@ static lv_obj_t* parent_lv(int parent) {
     return lv_screen_active();
 }
 
+/* V9 #909 — NADA SE DESPLAZA SI EL PROGRAMA NO LO PIDE (Eduardo, 25-nov: «los scrolls es responsabilidad del programador
+ * autorizarlos o no. En general en un dispositivo no son muy prácticos»). En LVGL es al revés: todo nace desplazable, con sus
+ * barras, y un panel en el que algo no cabía se desplazaba con el dedo aunque su scrollDir dijera NONE. La pantalla, un panel
+ * (la ventana de un formulario lo es) y la página de una pestaña nacen con lo que dice el suyo, NONE; la lista, el campo de
+ * texto y la tabla conservan su desplazamiento, que es parte de lo que son. */
+static void aplica_desplazamiento(gui_node* n) {
+    if (!n || !n->lv) return;
+    lv_dir_t d = (n->scroll == 1) ? LV_DIR_HOR : (n->scroll == 2) ? LV_DIR_VER
+               : (n->scroll == 3) ? LV_DIR_ALL : LV_DIR_NONE;
+    lv_obj_set_scroll_dir(n->lv, d);
+    lv_obj_set_scrollbar_mode(n->lv, n->scroll != 0 ? LV_SCROLLBAR_MODE_AUTO : LV_SCROLLBAR_MODE_OFF);
+}
+
 /* Mapea px → fuente Montserrat disponible (catálogo de lv_conf.h). Sin match
  * exacto → la default (14). El catálogo lo decide BPVM_FUENTE_MAX_PX (lv_conf.h),
  * la misma perilla que enciende las fuentes allí.
@@ -396,7 +409,7 @@ int bpvm_gui_screen_active(void) {
     g_screen = h;
 #ifdef BPVM_LVGL
     lvgl_ensure_init();
-    if (n) n->lv = lv_screen_active();
+    if (n) { n->lv = lv_screen_active(); aplica_desplazamiento(n); }   /* #909 */
 #endif
     return h;
 }
@@ -428,7 +441,7 @@ void bpvm_gui_set_rotation(int deg) {
 int bpvm_gui_create_obj(int parent) {
     int h = create_node("panel", parent);
 #ifdef BPVM_LVGL
-    gui_node* n = node_for(h); if (n) n->lv = lv_obj_create(parent_lv(parent));
+    gui_node* n = node_for(h); if (n) { n->lv = lv_obj_create(parent_lv(parent)); aplica_desplazamiento(n); }   /* #909 */
 #endif
     return h;
 }
@@ -561,7 +574,7 @@ int bpvm_gui_tabview_add_tab(int handle, const char* name) {
     if (name) { size_t L = strlen(name); n->text = (char*) bpvm_malloc(L + 1); if (n->text) memcpy(n->text, name, L + 1); }
 #ifdef BPVM_LVGL
     gui_node* tv = node_for(handle);
-    if (tv && tv->lv) n->lv = lv_tabview_add_tab(tv->lv, name ? name : "");
+    if (tv && tv->lv) { n->lv = lv_tabview_add_tab(tv->lv, name ? name : ""); aplica_desplazamiento(n); }   /* #909 */
 #endif
     return h;
 }
@@ -882,12 +895,7 @@ void bpvm_gui_set_scroll_dir(int handle, int dir) {
     gui_node* n = node_for(handle); if (!n) return;
     n->scroll = dir;
 #ifdef BPVM_LVGL
-    if (n->lv) {
-        lv_dir_t d = (dir == 1) ? LV_DIR_HOR : (dir == 2) ? LV_DIR_VER
-                   : (dir == 3) ? LV_DIR_ALL : LV_DIR_NONE;
-        lv_obj_set_scroll_dir(n->lv, d);
-        lv_obj_set_scrollbar_mode(n->lv, dir != 0 ? LV_SCROLLBAR_MODE_AUTO : LV_SCROLLBAR_MODE_OFF);
-    }
+    aplica_desplazamiento(n);
 #endif
 }
 /* V6/G2-4 — la geometria AUTORADA, legible desde BP (la que el dump ya usa).
