@@ -9,7 +9,7 @@
 #ifndef BPVM_VERSION_H
 #define BPVM_VERSION_H
 
-#define BPVM_VERSION "8.1"
+#define BPVM_VERSION "8.5"
 
 /* El rótulo que lleva delante, en la imagen, para encontrarla sin ejecutarla (check_mods_embebidos.py --imagenes: las de
  * un paquete, todas de la suya). Por el cable va sólo el número. */
