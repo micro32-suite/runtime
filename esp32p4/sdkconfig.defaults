@@ -165,3 +165,11 @@ CONFIG_BT_NIMBLE_MAX_BONDS=8
 CONFIG_BT_NIMBLE_NVS_PERSIST=n
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# V9 #916 (26-nov) — LA PANTALLA NO PARPADEA AL ESCRIBIR EN LA FLASH. Mientras se borra o se escribe la flash, el IDF apaga la
+# caché y, con ella, toda interrupción que no esté marcada para correr así: la del puente DSI y la del DW-GDMA, que relanzan cada
+# refresco de la pantalla (el DPI), no lo estaban, y la pantalla se quedaba sin imagen un momento. Visto con la prueba de la IA
+# (una estación con su base de datos: un parpadeo por medida) y acotado en la P4 con cuatro fases, Eduardo mirando: redibujar,
+# nada; escribir un fichero, parpadea; un INSERT de SQLite, más. Con esto, las dos, en la IRAM, y la misma prueba: ninguna parpadea.
+# Como las demás: aquí Y en el sdkconfig, que ya existe y no lo vuelve a sembrar.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
